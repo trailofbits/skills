@@ -43,7 +43,13 @@ def normalize_objective(text: str) -> str:
     text = strip_surrounding_fence(text)
     text = text.strip()
     text = re.sub(r"^/goal(?:\s+|$)", "", text, count=1)
-    text = text.strip().strip('"').strip("'").strip()
+    text = text.strip()
+    # Only a matching pair around the whole objective is a wrapper. A quote that
+    # merely starts or ends it ("Legacy" handlers..., ...to 'config') is content.
+    while len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+        text = text[1:-1].strip()
+    if not text.strip("\"'"):
+        return ""
     return re.sub(r"\s+", " ", text).strip()
 
 
