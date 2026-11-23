@@ -292,6 +292,12 @@ def strip_comments(source: str) -> str:
                         out[i] = " "
                 pos = end
                 continue
+            # YARA has no `/` operator (integer division is `\`), so any other `/`
+            # opens a regex literal. Skip it whole: `\//` (an escaped slash before
+            # the closing delimiter) and `\/*` (a repeated escaped slash) are not
+            # comment openers.
+            _, pos = _scan_regex(source, pos)
+            continue
         pos += 1
     return "".join(out)
 
