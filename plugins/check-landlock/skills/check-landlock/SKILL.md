@@ -22,7 +22,7 @@ Within one ruleset, filesystem allowances accumulate. If `/workspace` grants wri
 ## Does enforcement reach the workload?
 
 - Follow the results of `landlock_create_ruleset()`, `landlock_add_rule()`, and `landlock_restrict_self()` through their callers to the workload handoff. Check the unprivileged launcher's `no_new_privs` setup and enforcement errors, including the 16-layer limit.
-- Read the wrapper's success contract. Rust's `landlock` can return `Ok` with `PartiallyEnforced` or `NotEnforced`. Go's `BestEffort` can return `nil` with Landlock unavailable. Make sure syscall failures are detected by validating they return `-1` instead of relying on a potentially stale `errno`.
+- Read the wrapper's success contract. Rust's `landlock` can return `Ok` with `PartiallyEnforced` or `NotEnforced`. Go's `BestEffort` can return `nil` with Landlock unavailable. For libc's `syscall()`, check for a `-1` return value before relying on a potentially stale `errno`.
 - Identify which thread installs the policy, when workers start, and which descendants inherit it across exec. Check how the launcher covers existing threads. Existing child processes keep their own restrictions. Inventory sensitive descriptors opened or inherited before enforcement, including any deliberately passed through exec. An already-open writable file can remain writable.
 
 ## Where does the workload need another control?
