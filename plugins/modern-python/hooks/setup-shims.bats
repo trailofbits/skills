@@ -68,3 +68,41 @@ teardown() {
   grep -q 'export FOO=bar' "$CLAUDE_ENV_FILE"
   grep -q 'export PATH=' "$CLAUDE_ENV_FILE"
 }
+
+@test "does not duplicate the PATH export across repeated SessionStart fires" {
+  # SessionStart fires on startup, resume and compact. Appending unconditionally
+  # puts the shims directory on PATH once per fire, and the uv shim then forks
+  # once per PATH entry on every call. See #515.
+  local session_env
+  session_env="$(mktemp -d)"
+  local env_file="${session_env}/sessionstart-hook-1.sh"
+  : >"$env_file"
+
+  for _ in 1 2 3; do
+    run env PATH="${FAKE_BIN}:${ORIG_PATH}" CLAUDE_ENV_FILE="$env_file" \
+      bash "$SETUP_SCRIPT"
+    [[ $status -eq 0 ]]
+  done
+
+  [[ "$(grep -c 'export PATH=' "$env_file")" -eq 1 ]]
+  rm -rf "$session_env"
+}
+
+@test "does not duplicate the PATH export across the session's env files" {
+  # Resume and compact give the hook a new env file in the same session
+  # directory, and the runtime sources all of them.
+  local session_env
+  session_env="$(mktemp -d)"
+  : >"${session_env}/sessionstart-hook-1.sh"
+  : >"${session_env}/sessionstart-hook-2.sh"
+
+  for n in 1 2 1; do
+    run env PATH="${FAKE_BIN}:${ORIG_PATH}" \
+      CLAUDE_ENV_FILE="${session_env}/sessionstart-hook-${n}.sh" \
+      bash "$SETUP_SCRIPT"
+    [[ $status -eq 0 ]]
+  done
+
+  [[ "$(cat "${session_env}"/*.sh | grep -c 'export PATH=')" -eq 1 ]]
+  rm -rf "$session_env"
+}
