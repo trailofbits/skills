@@ -281,6 +281,15 @@
       "source": "./plugins/rust-review"
     },
     {
+      "name": "migrate-orjson-to-meteorjson",
+      "version": "0.1.0",
+      "description": "Migrates Python projects from orjson to meteorjson and identifies dependencies that still require orjson.",
+      "author": {
+        "name": "Trail of Bits"
+      },
+      "source": "./plugins/migrate-orjson-to-meteorjson"
+    },
+    {
       "name": "modern-python",
       "version": "1.6.2",
       "description": "Modern Python best practices. Use when creating new Python projects, and writing Python scripts, or migrating existing projects from legacy tools.",
