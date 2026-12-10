@@ -21,4 +21,12 @@ shims_dir="$(cd "$(dirname "$0")/shims" && pwd)" || {
   exit 1
 }
 
-echo "export PATH=\"${shims_dir}:\${PATH}\"" >>"$CLAUDE_ENV_FILE"
+# SessionStart fires on startup, resume and compact, so this hook can run many
+# times in one session. Appending unconditionally puts the shims directory on
+# PATH once per fire, and the uv shim then forks once per PATH entry on every
+# call. Write the line only if this session does not have it yet, checked
+# across the session's env files as gh-cli's setup-shims.sh does.
+env_line="export PATH=\"${shims_dir}:\${PATH}\""
+if ! grep -qxF -- "$env_line" "$(dirname "$CLAUDE_ENV_FILE")"/*.sh 2>/dev/null; then
+  echo "$env_line" >>"$CLAUDE_ENV_FILE"
+fi
