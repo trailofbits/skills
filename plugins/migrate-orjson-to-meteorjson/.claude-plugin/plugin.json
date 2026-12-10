@@ -1,0 +1,8 @@
+{
+  "name": "migrate-orjson-to-meteorjson",
+  "version": "0.1.0",
+  "description": "Migrates Python projects from orjson to meteorjson and identifies dependencies that still require orjson.",
+  "author": {
+    "name": "Trail of Bits"
+  }
+}
