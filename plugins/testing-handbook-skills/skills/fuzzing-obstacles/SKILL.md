@@ -301,25 +301,26 @@ Obstacle patching works well with:
 
 ### libFuzzer
 
-libFuzzer automatically defines `FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION` during compilation.
+`-fsanitize=fuzzer` does not define `FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION`. Pass `-DFUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION` yourself when building a libFuzzer target.
 
 ```bash
 # C++ compilation
 clang++ -g -fsanitize=fuzzer,address -DFUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION \
     harness.cc target.cc -o fuzzer
 
-# The macro is usually defined automatically by -fsanitize=fuzzer
-clang++ -g -fsanitize=fuzzer,address harness.cc target.cc -o fuzzer
+# C compilation
+clang -g -fsanitize=fuzzer,address -DFUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION \
+    harness.c target.c -o fuzzer
 ```
 
 **Integration tips:**
-- The macro is defined automatically; manual definition is usually unnecessary
+- Always pass `-DFUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION`; without it, `#ifndef` guards keep the checks compiled in
 - Use `#ifdef` to check for the macro
 - Combine with sanitizers to detect bugs in newly reachable code
 
 ### AFL++
 
-AFL++ also defines `FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION` when using its compiler wrappers.
+AFL++ defines `FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION` when using its compiler wrappers.
 
 ```bash
 # Compilation with AFL++ wrappers
@@ -396,7 +397,7 @@ clang++ -g -fsanitize=address -DFUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION \
 
 | Skill | How It Applies |
 |-------|----------------|
-| **libfuzzer** | Defines `FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION` automatically |
+| **libfuzzer** | Needs `-DFUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION` passed explicitly |
 | **aflpp** | Supports the macro via compiler wrappers |
 | **honggfuzz** | Uses the macro for conditional compilation |
 | **cargo-fuzz** | Sets `cfg!(fuzzing)` for Rust conditional compilation |
