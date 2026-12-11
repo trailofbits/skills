@@ -548,6 +548,37 @@ def test_block_comments_keep_their_line_breaks():
     assert "GHOST" not in blanked
 
 
+ESCAPED_SLASH_RULES = """
+rule MAL_Win_Paths_Jan25 {
+    strings:
+        $url = /https?:\\/\\/[a-z0-9]{4,32}\\.example\\// ascii
+        $dir = /C:\\/*Users\\/Public/ nocase
+        $k = "abcd"
+    condition:
+        any of them
+}
+rule MAL_Win_Second_Jan25 { strings: $x = "efgh" condition: $x }
+"""
+
+
+def test_an_escaped_slash_before_the_closing_delimiter_is_not_a_line_comment():
+    """`\\//` ends a regex; it does not start a `//` comment."""
+    strings = {s.name: s for s in extract_strings(ESCAPED_SLASH_RULES, "MAL_Win_Paths_Jan25")}
+
+    assert strings["$url"].value == r"https?:\/\/[a-z0-9]{4,32}\.example\/"
+    assert strings["$url"].modifiers == ["ascii"]
+
+
+def test_a_repeated_escaped_slash_is_not_a_block_comment():
+    """`\\/*` inside a regex must not blank the rest of the file."""
+    assert extract_rule_names(ESCAPED_SLASH_RULES) == [
+        "MAL_Win_Paths_Jan25",
+        "MAL_Win_Second_Jan25",
+    ]
+    strings = {s.name for s in extract_strings(ESCAPED_SLASH_RULES, "MAL_Win_Paths_Jan25")}
+    assert strings == {"$url", "$dir", "$k"}
+
+
 CHAR_CLASS_RULE = """
 rule MAL_Win_CharClass_Jan25 {
     strings:
