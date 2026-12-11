@@ -7,6 +7,7 @@
 /plugins/building-secure-contracts/ @omarinuwa @dguido @kz-tob
 /plugins/burpsuite-project-parser/ @BuffaloWill @dguido @kz-tob
 /plugins/c-review/ @GrosQuildu @dguido @kz-tob
+/plugins/check-landlock/ @icemonster @dguido
 /plugins/chrome-mcp-troubleshooting/ @dguido @kz-tob
 /plugins/constant-time-analysis/ @tob-scott-a @dguido @kz-tob
 /plugins/culture-index/ @dguido @kz-tob

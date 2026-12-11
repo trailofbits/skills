@@ -1,0 +1,8 @@
+{
+  "name": "check-landlock",
+  "version": "0.1.0",
+  "description": "Reviews Linux Landlock sandbox policies for gaps between the restrictions a launcher promises and those its workers inherit.",
+  "author": {
+    "name": "Nuno Sabino"
+  }
+}

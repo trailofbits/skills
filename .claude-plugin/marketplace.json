@@ -37,6 +37,15 @@
       "source": "./plugins/burpsuite-project-parser"
     },
     {
+      "name": "check-landlock",
+      "version": "0.1.0",
+      "description": "Reviews Linux Landlock sandbox policies for gaps between the restrictions a launcher promises and those its workers inherit.",
+      "author": {
+        "name": "Nuno Sabino"
+      },
+      "source": "./plugins/check-landlock"
+    },
+    {
       "name": "chrome-mcp-troubleshooting",
       "version": "1.1.5",
       "description": "Diagnose and fix Claude in Chrome MCP extension connectivity issues",
