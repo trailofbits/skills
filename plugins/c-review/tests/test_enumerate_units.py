@@ -1664,6 +1664,43 @@ def test_a_void_cast_is_not_a_conversion_site(tmp_path):
     assert unit["sites"]["conversion"] == [5]
 
 
+SIZE_CONTEXT_C = """\
+#include <stdlib.h>
+#include <string.h>
+int fill(char *dst, const char *src, int *tab, unsigned n, int i)
+{
+    int total = i + 1;
+    char *copy = malloc(n + 1);
+    memcpy(dst, src, n * 4);
+    tab[i - 1] = total;
+    free(copy);
+    return total;
+}
+"""
+
+
+def test_size_and_index_arithmetic_is_a_conversion_site(tmp_path):
+    """`+ - * <<` in an allocation or copy size, or in a subscript index, is in `integer`.
+
+    The walk carries a size context down to exactly the `arguments` of such a call and the
+    `index` of a subscript. It picks that child by comparing it against the field node, and
+    tree-sitter hands back a NEW Python wrapper on every access, so an identity test (`is`)
+    is never true: the context never reaches the arithmetic, and the population silently
+    shrinks to cast expressions. Ordinary arithmetic outside a size or index stays out.
+    """
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "s.c").write_text(SIZE_CONTEXT_C, encoding="utf-8")
+    out = tmp_path / "out"
+    assert _run_cli(tmp_path, out).returncode == 0
+    unit = next(u for u in load_units(out)["units"] if u["function"] == "fill")
+    assert unit["sites"]["conversion"] == [
+        line_of(SIZE_CONTEXT_C, "malloc(n + 1)"),
+        line_of(SIZE_CONTEXT_C, "memcpy(dst, src, n * 4)"),
+        line_of(SIZE_CONTEXT_C, "tab[i - 1]"),
+    ]
+    assert "integer" in unit["required_questions"]
+
+
 def test_an_else_arm_is_a_seam(tmp_path):
     """`} else {` has to be a candidate chunk start, or one unit straddles both arms.
 

@@ -654,8 +654,11 @@ def _collect_sites(
                 sites["banned"].add(line)
             args = current.child_by_field_name("arguments")
             inner_ctx = name in ALLOC_FNS or name in MEM_WRITE_FNS
+            # `==`, never `is`: py-tree-sitter builds a fresh Node wrapper on every access,
+            # so `child_by_field_name` and `children` never return the same object and an
+            # identity test is always False. Node equality compares the underlying node.
             for child in current.children:
-                stack.append((child, inner_ctx and child is args))
+                stack.append((child, inner_ctx and child == args))
             continue
         elif kind == "expression_statement":
             # A call whose value is dropped on the floor, including the `(void)` idiom.
@@ -671,7 +674,7 @@ def _collect_sites(
         elif kind == "subscript_expression":
             index = current.child_by_field_name("index")
             for child in current.children:
-                stack.append((child, child is index))
+                stack.append((child, child == index))  # `==`, not `is`: see above
             continue
 
         for child in current.children:
