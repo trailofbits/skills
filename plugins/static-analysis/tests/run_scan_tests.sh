@@ -16,7 +16,7 @@ command -v uv >/dev/null 2>&1 || {
 
 PLUGIN_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SCRIPT="$PLUGIN_ROOT/skills/semgrep/scripts/run-scans.sh"
-readonly EXPECTED_ASSERTIONS=104
+readonly EXPECTED_ASSERTIONS=107
 
 command -v jq >/dev/null 2>&1 || {
   echo "run_scan_tests.sh: jq not found — required" >&2
@@ -181,6 +181,18 @@ py_cmd=$(printf '%s\n' "$out" | grep 'p/python')
 contains "$py_cmd" '"--include=*.py"' "language rulesets must be scoped with --include"
 contains "$py_cmd" '"--include=*.pyi"' "every glob for the language must be present"
 contains "$baseline_cmd" 'raw/all-security-audit.json' "cross-language output stems start with all-"
+
+# The globs are for semgrep to match under the target, not for the shell to expand in the CWD.
+# Run from a directory holding files that match them, as a scan from a project root does.
+GLOBCWD="$WORK/globcwd"
+mkdir -p "$GLOBCWD"
+: >"$GLOBCWD/manage.py"
+: >"$GLOBCWD/stubs.pyi"
+out=$(cd "$GLOBCWD" && dry "$BASIC")
+py_cmd=$(printf '%s\n' "$out" | grep 'p/python')
+contains "$py_cmd" '"--include=*.py"' "--include must reach semgrep unexpanded when the CWD holds a match"
+contains "$py_cmd" '"--include=*.pyi"' "every glob must stay unexpanded when the CWD holds a match"
+lacks "$py_cmd" "manage.py" "a file in the CWD must never stand in for an --include glob"
 
 out=$(dry "$BASIC" --mode important-only)
 n=$(printf '%s\n' "$out" | grep -c -- '--severity WARNING --severity ERROR')
