@@ -34,6 +34,17 @@ def test_strips_surrounding_code_fence_and_quotes() -> None:
     assert format_goal_command(draft) == "/goal do the thing"
 
 
+def test_keeps_a_quote_that_only_starts_or_ends_the_objective() -> None:
+    """Only a matching pair around the whole objective is a wrapper."""
+    assert normalize_objective('"Legacy" handlers move to v2') == '"Legacy" handlers move to v2'
+    assert normalize_objective("rename 'cfg' to 'config'") == "rename 'cfg' to 'config'"
+
+
+def test_quote_marks_alone_are_empty() -> None:
+    for draft in ('"', "''", '""', "\"'"):
+        assert normalize_objective(draft) == ""
+
+
 def test_normalizes_crlf_and_unicode_whitespace() -> None:
     assert normalize_objective("a\r\nb\rc d") == "a b c d"
 
