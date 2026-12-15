@@ -24,25 +24,45 @@ QUESTIONS = (
 BATCHES = ("sample", "recheck")
 
 
+def validate_draw(cards: list) -> None:
+    """Apply the same deck constraints to newly drawn and saved cards."""
+    if not isinstance(cards, list) or len(cards) != len(QUESTIONS):
+        raise ValueError("Expected the 12 Houses spread from let-fate-decide")
+    major = {name for _, name in MAJOR_ARCANA}
+    minor = {name for _, name in build_minor_deck()}
+    for row in cards:
+        if not isinstance(row, list) or len(row) != 3:
+            raise ValueError("Invalid house in let-fate-decide spread")
+        for pair, deck in zip(row, (major, minor, minor), strict=True):
+            if (
+                not isinstance(pair, list)
+                or len(pair) != 2
+                or not isinstance(pair[0], str)
+                or pair[0] not in deck
+                or type(pair[1]) is not bool
+            ):
+                raise ValueError("Unexpected or repeated card in let-fate-decide spread")
+            deck.remove(pair[0])
+
+
 def draw(path: Path | None) -> list:
     """Keep only card identities and orientations, even for a --content spread."""
     spread = json.loads(path.read_bytes()) if path else draw_zodiac_spread()
     houses = spread["houses"]
     if not isinstance(houses, list) or len(houses) != len(QUESTIONS):
         raise ValueError("Expected the 12 Houses spread from let-fate-decide")
-    major, minor = set(MAJOR_ARCANA), set(build_minor_deck())
+    suits = {name: suit for suit, name in (*MAJOR_ARCANA, *build_minor_deck())}
     result = []
     for number, house in enumerate(houses, 1):
         if house["house"] != number or len(house["cards"]) != 3:
             raise ValueError("Invalid house in let-fate-decide spread")
         row = []
-        for card, deck in zip(house["cards"], (major, minor, minor), strict=True):
-            key = (card["suit"], card["card_id"])
-            if key not in deck or type(card["reversed"]) is not bool:
-                raise ValueError("Unexpected or repeated card in let-fate-decide spread")
-            deck.remove(key)
+        for card in house["cards"]:
+            if card["suit"] != suits.get(card["card_id"]):
+                raise ValueError("Invalid suit in let-fate-decide spread")
             row.append([card["card_id"], card["reversed"]])
         result.append(row)
+    validate_draw(result)
     return result
 
 
@@ -65,7 +85,12 @@ def assignments(state: dict, batch: str) -> list[dict]:
         claim = claims[index % len(claims)]
         challenge = challenges.get(claim["id"]) if batch == "recheck" else None
         refs = claim["sources"] + (challenge["sources"] if challenge else [])
-        paths = list(dict.fromkeys(ref.rpartition(":")[0] for ref in refs))
+        paths = list(dict.fromkeys(ref.rpartition(":")[0] for ref in claim["sources"]))
+        if challenge:
+            # Reserve the third slot for a file the challenger adds, if any.
+            cited = [ref.rpartition(":")[0] for ref in challenge["sources"]]
+            added = [path for path in cited if path not in paths]
+            paths = paths[:2] + (added or cited) + paths[2:]
         for link in state["structure"]["module_links"]:
             if link["source"] in paths[:1]:
                 paths.append(link["target"])

@@ -11,10 +11,16 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-from checks import issues, project_tests
-from review import ROLES, gaps, next_role, packet, render, require, validate
-from spot_checks import BATCHES, assignments, draw
-from structure import EXCLUDED, inventory, structure
+import survey
+from behaviors import read_priorities
+from checks import issues, project_tests, validate_collection
+from evidence import require
+from review import ROLES, gaps, next_role, packet, render, validate
+from spot_checks import BATCHES, assignments, draw, validate_draw
+from structure import EXCLUDED, inventory, structure, validate_structure
+
+SCHEMA = 3
+READERS = ("survey", *ROLES)
 
 
 def timestamp():
@@ -49,7 +55,8 @@ def check_revision(root, inv, revision):
 
 
 def collect(args, root, inv):
-    state = {"schema": 1, "started": timestamp(), "inventory": inv, "draw": draw(args.draw)}
+    priorities = read_priorities(args.priorities)
+    state = {"schema": SCHEMA, "started": timestamp(), "inventory": inv, "draw": draw(args.draw)}
     if args.context:
         dossier = args.context.read_text(encoding="utf-8")
         require(
@@ -70,18 +77,39 @@ def collect(args, root, inv):
     state["issues"] = issues(root, args.issues)
     state["tests"] = project_tests(root, inv["files"], args.image, cmd)
     require(inventory(root, inv["scope"]) == inv, "Source changed during collection")
+    survey.initialize(state, priorities)
     return state
 
 
-def restore(path, root, inv):
+def restore(path, root, inv, *, reuse_collection=False, priorities=None):
     state = json.loads(path.read_text(encoding="utf-8"))
     require(
-        state["schema"] == 1 and state["inventory"] == inv,
-        "Revision, scope or files changed. Start a fresh assessment.",
+        type(state["schema"]) is int
+        and (state["schema"] == SCHEMA or (reuse_collection and state["schema"] == 2)),
+        "Start a fresh review or use --reuse-collection for schema 2 evidence.",
+    )
+    require(
+        state["inventory"] == inv, "Revision, scope or files changed. Start a fresh assessment."
     )
     require(not state.get("blocked"), "Blocked collection must run again in a fresh directory")
-    require(state["structure"]["parsed"], "Checkpoint lacks Trailmark evidence")
-    require(len(state.get("draw", [])) == 12, "Missing draw. Start a fresh assessment.")
+    validate_structure(inv, state.get("structure", {}))
+    validate_draw(state.get("draw"))
+    validate_collection(state)
+    if "context" in state:
+        dossier = state["context"]
+        require(
+            isinstance(dossier, str) and dossier.strip() and len(dossier) <= 32000,
+            "Invalid saved dossier. Start a fresh assessment.",
+        )
+    if reuse_collection:
+        # Rebuild the plan. No saved reader output or scheduling decision can
+        # answer a question for the new review.
+        fields = ("inventory", "structure", "issues", "tests", "draw", "context")
+        fresh = {key: state[key] for key in fields if key in state}
+        fresh.update(schema=SCHEMA, started=timestamp(), collection_schema=state["schema"])
+        survey.initialize(fresh, read_priorities(priorities))
+        return fresh
+    survey.restore(root, state)
     answers = {role: state.pop(role) for role in ROLES if role in state}
     for role, answer in answers.items():
         validate(root, state, role, answer)
@@ -90,7 +118,11 @@ def restore(path, root, inv):
 
 
 def encode(value):
-    return (json.dumps(value, indent=2, ensure_ascii=False) + "\n").encode()
+    # os.fsdecode can preserve Unix filename bytes as lone surrogates. Escape
+    # those in JSON so they round-trip without changing ordinary Unicode.
+    return (json.dumps(value, indent=2, ensure_ascii=False) + "\n").encode(
+        errors="backslashreplace"
+    )
 
 
 def save(run, state):
@@ -98,13 +130,14 @@ def save(run, state):
     limits = gaps(state)
     status = "blocked" if state.get("blocked") else "partial" if limits else "complete"
     manifest = {
-        "schema": 1,
+        "schema": SCHEMA,
         "status": status,
         "started": state["started"],
         "updated": timestamp(),
         "revision": inv["revision"],
         "scope": inv["scope"],
         "fingerprint": inv["fingerprint"],
+        "coverage": survey.progress(state) if "survey" in state else None,
         "spot_checks": [
             job
             for stage in BATCHES
@@ -119,15 +152,20 @@ def save(run, state):
         },
         "completed": [
             key
-            for key in ("inventory", "structure", "issues", "tests", *ROLES)
-            if key in state and state[key].get("status") not in {"unavailable", "timeout"}
+            for key in ("inventory", "structure", "issues", "tests", *READERS)
+            if key in state
+            and (
+                not survey.pending(state)
+                if key == "survey"
+                else state[key].get("status") not in {"unavailable", "timeout", "inconclusive"}
+            )
         ],
         "gaps": limits,
         "next": next_role(state),
     }
     files = {
         "assessment.json": encode(state),
-        "report.md": render(state, manifest).encode(),
+        "report.md": render(state, manifest).encode(errors="backslashreplace"),
         "manifest.json": encode(manifest),
     }
     hashes = {}
@@ -142,12 +180,12 @@ def save(run, state):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     sub = cli.add_subparsers(dest="action", required=True)
-    for action in ("key", "prepare", *ROLES):
+    for action in ("key", "prepare", *READERS):
         parser = sub.add_parser(action)
         parser.add_argument("root", type=Path)
         if action != "key":
             parser.add_argument("run", type=Path)
-        if action in ROLES:
+        if action in READERS:
             mode = parser.add_mutually_exclusive_group()
             mode.add_argument("--from-file", action="store_true", help="Read the run's ROLE.json")
             mode.add_argument("--answer", help="JSON object (defaults to stdin)")
@@ -158,7 +196,10 @@ def main():
             parser.add_argument("--issues", default="auto")
             parser.add_argument("--image", default="")
             parser.add_argument("--command", default="[]")
-            parser.add_argument("--resume", type=Path)
+            source = parser.add_mutually_exclusive_group()
+            source.add_argument("--resume", type=Path)
+            source.add_argument("--reuse-collection", type=Path)
+            parser.add_argument("--priorities", type=Path)
             parser.add_argument("--draw", type=Path)
             parser.add_argument("--context", type=Path)
     args = cli.parse_args()
@@ -172,16 +213,27 @@ def main():
         "Choose an output directory outside the project and Git metadata",
     )
     if args.action == "prepare":
+        require(not (args.resume and args.priorities), "Resume uses the original priorities")
         require(
-            not (args.resume and (args.draw or args.context)),
-            "Resume reuses the original draw and dossier",
+            not (args.resume or args.reuse_collection)
+            or not (args.draw or args.context or args.image or args.issues != "auto")
+            and json.loads(args.command) == [],
+            "Saved collection includes the original tests, issues, draw and dossier",
         )
         inv = inventory(root, args.scope)
         check_revision(root, inv, args.revision)
         require(run.name == run_key(inv), "Expected a revision-specific directory from key")
         run.mkdir(parents=True, exist_ok=True)
         require(not any(run.iterdir()), "Choose a fresh output directory")
-        state = restore(args.resume, root, inv) if args.resume else collect(args, root, inv)
+        if args.resume:
+            state = restore(args.resume, root, inv)
+            survey.resume(state)
+        elif args.reuse_collection:
+            state = restore(
+                args.reuse_collection, root, inv, reuse_collection=True, priorities=args.priorities
+            )
+        else:
+            state = collect(args, root, inv)
     else:
         checkpoint = run / "assessment.json"
         saved = json.loads(checkpoint.read_text(encoding="utf-8"))
@@ -194,9 +246,12 @@ def main():
             answer = json.loads(record.read_bytes())
         else:
             answer = json.loads(args.answer) if args.answer is not None else json.load(sys.stdin)
-        validate(root, state, args.action, answer)
-        state[args.action] = answer
-    print(json.dumps(save(run, state), ensure_ascii=False))
+        if args.action == "survey":
+            survey.submit(root, state, answer)
+        else:
+            validate(root, state, args.action, answer)
+            state[args.action] = answer
+    print(json.dumps(save(run, state)))
 
 
 if __name__ == "__main__":

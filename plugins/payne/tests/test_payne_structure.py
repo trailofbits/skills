@@ -9,7 +9,7 @@ from unittest.mock import patch
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/payne/scripts"))
-from structure import inventory, structure  # noqa: E402
+from structure import inventory, structure, validate_structure  # noqa: E402
 
 
 def test_scope_and_fingerprint(tmp_path):
@@ -27,6 +27,7 @@ def test_scope_and_fingerprint(tmp_path):
     subprocess.run(["git", "add", "src/file.py"], cwd=root, check=True)
     (source / "new.py").write_text("pass")
     first = inventory(root, "./src/")
+    assert first["revision"] == "unborn"
     assert first["scope"] == "src"
     assert first["files"] == ["src/file.py", "src/new.py"]
     (root / "other.py").write_text("outside")
@@ -35,6 +36,29 @@ def test_scope_and_fingerprint(tmp_path):
     assert inventory(root, "src")["fingerprint"] != first["fingerprint"]
     with pytest.raises(ValueError, match="changed"):
         structure(root, first)
+
+
+@pytest.mark.parametrize("ref", ["broken", "1" * 40])
+def test_broken_head_cannot_masquerade_as_an_unborn_branch(tmp_path, ref):
+    (tmp_path / "label.py").write_text("pass")
+    assert inventory(tmp_path)["revision"] == "unversioned"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(tmp_path)], check=True)
+    (tmp_path / ".git/refs/heads/main").write_text(ref + "\n")
+    with pytest.raises(RuntimeError, match="HEAD"):
+        inventory(tmp_path)
+
+
+@pytest.mark.parametrize("execute_bit", [0o100, 0o010, 0o001])
+def test_executable_mode_change_invalidates_inventory(tmp_path, execute_bit):
+    script = tmp_path / "run.sh"
+    script.write_text("#!/bin/sh\nexit 0\n")
+    script.chmod(0o755)
+    selected = inventory(tmp_path)
+    script.chmod(0o755 & ~execute_bit)
+    assert inventory(tmp_path)["fingerprint"] != selected["fingerprint"]
+    with patch("structure.subprocess.run") as run, pytest.raises(ValueError, match="changed"):
+        structure(tmp_path, selected)
+    run.assert_not_called()
 
 
 def test_reject_empty_or_escaping_scope(tmp_path):
@@ -48,12 +72,14 @@ def test_reject_empty_or_escaping_scope(tmp_path):
 def test_one_graph_covers_exactly_the_selected_files(tmp_path):
     for name in ["a.py", "b.py", "README.md"]:
         (tmp_path / name).write_text("pass")
+    (tmp_path / "a.py").chmod(0o750)
     selected = inventory(tmp_path)
     (tmp_path / "outside.py").write_text("pass")
 
     def graph(argv, cwd, **_):
         assert argv == ["trailmark", "analyze", "--language", "auto", str(cwd)]
         assert sorted(p.name for p in cwd.iterdir()) == selected["files"]
+        assert (cwd / "a.py").stat().st_mode & 0o111 == 0o110
         a, b = ({"file_path": str(cwd / name), "start_line": 1} for name in ["a.py", "b.py"])
         payload = {
             "trailmark_version": "0.8.0",
@@ -85,7 +111,15 @@ def test_one_graph_covers_exactly_the_selected_files(tmp_path):
     assert result["module_links"] == [{"source": "a.py", "target": "b.py", "calls": 2}]
     assert result["unresolved_calls"] == 1
     assert result["diagnostics"][0]["file"] == "b.py"
-    assert result["gaps"]
+    assert len(result["gaps"]) == 2
+    validate_structure(selected, result)
+    with pytest.raises(ValueError, match="fresh"):
+        validate_structure(selected, dict(result, gaps=result["gaps"][1:]))
+    # Unsupported documentation stays in the reader inventory but needs no parser.
+    docs = dict(result, unsupported=["README.md"], diagnostics=[], gaps=[])
+    validate_structure(selected, docs)
+    with pytest.raises(ValueError, match="fresh"):
+        validate_structure(selected, dict(docs, unsupported=["a.py"]))
 
 
 @pytest.mark.parametrize(

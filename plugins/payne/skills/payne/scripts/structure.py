@@ -38,8 +38,32 @@ def _fingerprint(root: Path, files: list[str]) -> str:
     for name in files:
         digest.update(os.fsencode(name) + b"\0")
         with (root / name).open("rb") as source:
+            # Executable bits determine whether the test runner can launch a script.
+            execute_bits = os.fstat(source.fileno()).st_mode & 0o111
+            digest.update(bytes([execute_bits]))
             digest.update(hashlib.file_digest(source, "sha256").digest())
     return digest.hexdigest()
+
+
+def _revision(git: list[str]) -> str:
+    """Only a symbolic HEAD pointing to a missing branch can be unborn."""
+    head = subprocess.run(
+        [*git, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"], capture_output=True
+    )
+    if head.returncode == 0:
+        return head.stdout.decode().strip()
+    if head.returncode == 1 and not head.stderr:
+        branch = subprocess.run([*git, "symbolic-ref", "--quiet", "HEAD"], capture_output=True)
+        ref = os.fsdecode(branch.stdout).strip()
+        if branch.returncode == 0 and ref.startswith("refs/heads/"):
+            lookup = subprocess.run(
+                [*git, "show-ref", "--verify", "--quiet", ref], capture_output=True
+            )
+            if lookup.returncode == 1 and not lookup.stderr:
+                return "unborn"
+    raise RuntimeError(
+        "Cannot resolve Git HEAD to a commit. Check the repository before reviewing."
+    )
 
 
 def inventory(root: Path, scope: str = ".") -> dict:
@@ -59,11 +83,7 @@ def inventory(root: Path, scope: str = ".") -> dict:
     revision = "unversioned"
     if any((parent / ".git").exists() for parent in (root, *root.parents)):
         git = ["git", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-C", str(root)]
-        head = subprocess.run(
-            [*git, "rev-parse", "--verify", "--quiet", "HEAD"], capture_output=True
-        )
-        if head.returncode == 0:
-            revision = head.stdout.decode().strip()
+        revision = _revision(git)
         result = subprocess.run(
             [
                 *git,
@@ -112,7 +132,7 @@ def structure(root: Path, inventory: dict) -> dict:
             if Path(name).is_absolute() or source.resolve() != source or not source.is_file():
                 raise ValueError(f"Source changed since inventory: {name}")
             (snapshot / name).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, snapshot / name)
+            shutil.copy(source, snapshot / name)
         if _fingerprint(snapshot, files) != inventory["fingerprint"]:
             raise ValueError("Source changed since inventory. Start a fresh assessment.")
         try:
@@ -135,6 +155,74 @@ def structure(root: Path, inventory: dict) -> dict:
             raise RuntimeError(f"Invalid Trailmark graph: {exc}") from exc
 
 
+def _gaps(missing: set[str], unsupported: set[str], diagnostics: list) -> list[str]:
+    gaps = []
+    if missing - unsupported:
+        gaps.append(f"Additional files omitted by Trailmark: {len(missing - unsupported)}")
+    if diagnostics:
+        gaps.append(f"Trailmark parse diagnostics: {len(diagnostics)}")
+    return gaps
+
+
+def _validate_metadata(version: str, summary: dict) -> None:
+    """Require the same graph metadata at collection and on reuse."""
+    if not isinstance(version, str) or not version.strip():
+        raise ValueError("Missing Trailmark version")
+    for key in ("languages", "dependencies"):
+        if not isinstance(summary[key], list) or not all(isinstance(s, str) for s in summary[key]):
+            raise ValueError(f"Expected a list of {key}")
+    if not summary["languages"]:
+        raise ValueError("Missing language data")
+
+
+def validate_structure(inv: dict, graph: dict) -> None:
+    """Reconcile the saved parser coverage with the inventory and gap list."""
+    try:
+        _validate_metadata(graph["version"], graph)
+        files = set(inv["files"])
+        parsed = set(graph["parsed"])
+        missing = files - parsed
+        unsupported = set(graph.get("unsupported", []))
+        diagnostics = graph["diagnostics"]
+        links = graph["module_links"]
+        pairs = {(link["source"], link["target"]) for link in links}
+        if (
+            not isinstance(links, list)
+            or type(graph["other_links"]) is not int
+            or graph["other_links"] != 0
+            or len(pairs) != len(links)
+            or any(a == b or a not in files or b not in files for a, b in pairs)
+            or any(type(row["calls"]) is not int or row["calls"] < 1 for row in links)
+            or any(
+                type(graph[key]) is not int or graph[key] < 0
+                for key in ("nodes", "edges", "calls", "unresolved_calls")
+            )
+            or not graph["nodes"]
+            or graph["edges"] < graph["calls"]
+            or sum(row["calls"] for row in links) + graph["unresolved_calls"] > graph["calls"]
+        ):
+            raise ValueError("Inconsistent call pairs")
+        if (
+            not parsed
+            or not parsed <= files
+            or graph["parsed"] != sorted(parsed)
+            or graph["missing"] != sorted(missing)
+            or not unsupported <= missing
+            or graph.get("unsupported", []) != sorted(unsupported)
+            or not isinstance(diagnostics, list)
+            or any(
+                d["file"] not in files
+                or type(d["line"]) is not int
+                or not isinstance(d["message"], str)
+                for d in diagnostics
+            )
+            or graph["gaps"] != _gaps(missing, unsupported, diagnostics)
+        ):
+            raise ValueError("Inconsistent parser coverage")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("Invalid Trailmark evidence. Start a fresh assessment.") from exc
+
+
 def _summarize(graph: dict, root: Path, files: set[str]) -> dict:
     def relative(path: str) -> str:
         name = Path(path).relative_to(root).as_posix()
@@ -146,19 +234,15 @@ def _summarize(graph: dict, root: Path, files: set[str]) -> dict:
     version, summary = graph["trailmark_version"], graph["summary"]
     if not nodes or not isinstance(nodes, dict) or not isinstance(edges, list):
         raise ValueError("Expected a nonempty graph and version")
-    if not isinstance(version, str) or not version.strip():
-        raise ValueError("Missing Trailmark version")
-    for key in ("languages", "dependencies"):
-        if not isinstance(summary[key], list) or not all(isinstance(s, str) for s in summary[key]):
-            raise ValueError(f"Expected a list of {key}")
-    if not summary["languages"]:
-        raise ValueError("Missing language data")
+    _validate_metadata(version, summary)
     decisions = graph["source_policy"]["files"]
     parsed = {relative(f["path"]) for f in decisions if f["status"] == "inspected"}
     if not parsed:
         raise ValueError("No in-scope source files inspected")
     missing = files - parsed
-    unsupported = {relative(f["path"]) for f in decisions if f["reason"] == "unsupported_extension"}
+    unsupported = missing & {
+        relative(f["path"]) for f in decisions if f["reason"] == "unsupported_extension"
+    }
     diagnostics = [
         {
             "file": relative(item["location"]["file_path"]),
@@ -167,12 +251,6 @@ def _summarize(graph: dict, root: Path, files: set[str]) -> dict:
         }
         for item in summary["parse_diagnostics"]
     ]
-    gaps = []
-    if missing - unsupported:
-        gaps.append(f"Additional files omitted by Trailmark: {len(missing - unsupported)}")
-    if diagnostics:
-        gaps.append(f"Trailmark parse diagnostics: {len(diagnostics)}")
-
     links = Counter()
     calls = unresolved = 0
     for edge in edges:
@@ -196,11 +274,13 @@ def _summarize(graph: dict, root: Path, files: set[str]) -> dict:
         "unresolved_calls": unresolved,
         "dependencies": sorted(filter(None, summary["dependencies"])),
         "module_links": [
-            {"source": a, "target": b, "calls": count} for (a, b), count in links.most_common(100)
+            {"source": a, "target": b, "calls": count}
+            for (a, b), count in sorted(links.items(), key=lambda pair: (-pair[1], pair[0]))
         ],
-        "other_links": max(0, len(links) - 100),
+        "other_links": 0,
         "parsed": sorted(parsed),
         "missing": sorted(missing),
+        "unsupported": sorted(unsupported),
         "diagnostics": diagnostics,
-        "gaps": gaps,
+        "gaps": _gaps(missing, unsupported, diagnostics),
     }

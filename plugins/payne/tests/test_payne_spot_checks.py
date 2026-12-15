@@ -1,8 +1,11 @@
 """Exercise Payne's bundled draw and replay both rounds of spot checks."""
 
+import hashlib
 import json
+import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -14,10 +17,25 @@ from spot_checks import assignments, draw  # noqa: E402
 
 
 def test_bundled_draw_matches_let_fate_decide():
-    if not (PLUGIN.parent.parent / ".claude-plugin/marketplace.json").is_file():
-        pytest.skip("Standalone Payne installation")
-    public = PLUGIN.parent / "let-fate-decide/skills/let-fate-decide/scripts/draw_cards.py"
-    assert (SCRIPTS / "draw_cards.py").read_bytes() == public.read_bytes()
+    # Compare the full default spread against the public script at 98b01ec8
+    # given the same shuffle choices and independent card orientations.
+    with (
+        patch("secrets.randbelow", side_effect=lambda n: n // 2),
+        patch("secrets.randbits", side_effect=[0, 1, 0, 1, 1, 0] * 6),
+    ):
+        result = json.dumps(draw_zodiac_spread(), sort_keys=True).encode()
+    expected = "e429b4c318c35631d705e948835274da25709887f555adcec10d51d80a1a209a"
+    assert hashlib.sha256(result).hexdigest() == expected
+
+
+def test_bundled_draw_rejects_unavailable_content():
+    result = subprocess.run(
+        [sys.executable, "-B", SCRIPTS / "draw_cards.py", "--content"],
+        text=True,
+        capture_output=True,
+    )
+    assert result.returncode != 0 and "--content" in result.stderr
+    assert not result.stdout
 
 
 def test_replay_keeps_only_card_ids_and_orientations(tmp_path):
@@ -76,3 +94,32 @@ def test_rounds_rotate_claims_and_questions(count):
     jobs = sample + recheck
     assert len({job["question"] for job in jobs}) == len(jobs)
     assert len({job["claim_id"] for job in jobs[:count]}) == min(count, len(jobs))
+
+
+def test_recheck_keeps_new_challenger_evidence_within_three_files():
+    claim = {
+        "id": "D1",
+        "claim": "Rules apply to all inputs.",
+        "sources": ["rules.py:1", "main.py:2", "input.py:3"],
+    }
+    challenge = {
+        "id": "D1",
+        "reason": "The test shows an exception for blank inputs.",
+        "sources": ["rules.py:4", "test_rules.py:5"],
+    }
+    state = {
+        "draw": draw(None),
+        "writer": {"claims": [claim]},
+        "challenger": {"challenges": [challenge]},
+        "inventory": {"scope": "."},
+        "structure": {
+            "module_links": [],
+            "parsed": ["rules.py", "main.py", "input.py", "test_rules.py"],
+        },
+        "tests": {"status": "passed"},
+    }
+    (sample,) = assignments(state, "sample")
+    (recheck,) = assignments(state, "recheck")
+    assert sample["anchors"] == claim["sources"]
+    assert recheck["files"] == ["rules.py", "main.py", "test_rules.py"]
+    assert recheck["anchors"] == ["rules.py:1", "main.py:2", "rules.py:4", "test_rules.py:5"]
