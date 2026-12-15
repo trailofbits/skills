@@ -1,0 +1,10 @@
+{
+  "name": "payne",
+  "version": "0.1.0",
+  "description": "Reviews software design, test evidence, and existing issues against a specific source revision. Uses Trailmark and independent review to produce an assurance report with proposed fixes, leaving the checkout unchanged.",
+  "author": {
+    "name": "Trail of Bits",
+    "email": "opensource@trailofbits.com",
+    "url": "https://github.com/trailofbits"
+  }
+}

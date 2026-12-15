@@ -1,0 +1,4 @@
+interface:
+  display_name: "Payne"
+  short_description: "Review project design, tests, and existing issues"
+  default_prompt: "Use $payne to review this project’s design, test evidence, and existing issues. Save the assessment outside the checkout and leave the source unchanged."

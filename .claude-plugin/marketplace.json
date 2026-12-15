@@ -156,6 +156,17 @@
       "source": "./plugins/patching-bugs"
     },
     {
+      "name": "payne",
+      "version": "0.1.0",
+      "description": "Reviews software design, test evidence, and existing issues against a specific source revision. Uses Trailmark and independent review to produce an assurance report with proposed fixes, leaving the checkout unchanged.",
+      "author": {
+        "name": "Trail of Bits",
+        "email": "opensource@trailofbits.com",
+        "url": "https://github.com/trailofbits"
+      },
+      "source": "./plugins/payne"
+    },
+    {
       "name": "post-patch-validation",
       "version": "0.2.2",
       "description": "Validates security patches against the reported bug, root-cause variants, and surrounding behavior. Returns reproducible failures to repair and validation gaps, with pinned inputs and saved evidence. Bundles a validate-patch dynamic workflow for Claude Code.",

@@ -30,6 +30,7 @@
 /plugins/mutation-testing/ @bohendo @dguido @kz-tob
 /plugins/open-sourcing/ @ESultanik @dguido @kz-tob
 /plugins/patching-bugs/ @mathcelo @dguido
+/plugins/payne/ @tob-scott-a @dguido
 /plugins/post-patch-validation/ @tob-scott-a @dguido @kz-tob
 /plugins/property-based-testing/ @hbrodin @dguido @kz-tob
 /plugins/regression-hunt/ @anishnaik @dguido
