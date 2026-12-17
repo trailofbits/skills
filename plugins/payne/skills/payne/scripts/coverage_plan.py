@@ -1,10 +1,11 @@
 """Plan parallel component reviews and join them at their shared call boundaries."""
 
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Sequence
 from itertools import count, islice
 
 SURVEY_LIMIT = 9
+SURVEY_SCHEDULE = 5
 
 
 def _groups(parts: list[dict], links: list[dict], limit: int):
@@ -86,16 +87,37 @@ def plan(inv: dict, graph: dict) -> list[list[dict]]:
         parts, links = jobs, crossing
 
 
-def review_order(levels: list[list[dict]], examples: Sequence[dict] = ()) -> list[dict]:
-    """Bring one useful join forward without changing who owns a file or call."""
+def comparison_steps(levels: list[list[dict]], paths: set[str]) -> list[dict]:
+    """Follow both components up to their first shared integration."""
+    steps = []
+    for level in levels[1:]:
+        for job in level:
+            if paths.intersection(job["files"]):
+                steps.append(job)
+                if paths.issubset(job["files"]):
+                    return steps
+    raise ValueError("No integration covers the selected files")
+
+
+def review_order(
+    levels: list[list[dict]], examples: Sequence[dict] = (), *, version: int = SURVEY_SCHEDULE
+) -> list[dict]:
+    """Prioritize comparisons without changing who owns a file or call."""
     overview, *leaves = levels[0]
     if len(levels) == 1:
         return levels[0]
 
-    # An example spanning two children merits comparison even if Trailmark
-    # missed the call. Otherwise prefer pairs touching an example file.
+    nested = version >= 2
     anchors = [set(item["files"]) for item in examples]
     owner = {path: job["id"] for job in leaves for path in job["files"]}
+    by_id = {job["id"]: job for level in levels for job in level}
+    comparisons = {}
+    targets = {}
+    for index, files in enumerate(anchors):
+        if len({owner[path] for path in files}) > 1:
+            steps = comparison_steps(levels, files)
+            comparisons[index] = steps
+            targets.setdefault(steps[-1]["id"], []).append(index)
 
     def priority(paths):
         return next(
@@ -103,35 +125,81 @@ def review_order(levels: list[list[dict]], examples: Sequence[dict] = ()) -> lis
         )
 
     def rank(job):
+        matches = targets.get(job["id"], [])
+        target = matches[0] if nested and matches else len(anchors)
+        if version >= 4:
+            # Only a requested comparison outranks the number of distinct pairs.
+            return target, -len(job["links"])
+        # Earlier schedules also favored links touching a selected file.
         endpoints = {link[key] for link in job["links"] for key in ("source", "target")}
-        for files in anchors:
-            if len({owner[p] for p in files} & set(job["children"])) > 1:
-                endpoints.update(files)
-        return priority(endpoints), -len(job["links"])
+        for index in matches:
+            endpoints.update(anchors[index])
+        if version == 3:
+            return target, priority(endpoints), -len(job["links"])
+        return priority(endpoints), target, -len(job["links"])
 
     # Repeated calls between the same files give the reader just one pair.
     # Stable sorting leaves the initial plan as the final tie-breaker.
-    candidates = sorted(levels[1], key=rank)
+    candidates = list(levels[1])
+    if nested:
+        candidates.extend(job for level in levels[2:] for job in level if job["id"] in targets)
+    candidates.sort(key=rank)
     leaves.sort(key=lambda job: priority(job["files"]))
     remaining = {job["id"]: job for job in leaves}
     available = (job for job in leaves if job["id"] in remaining)
-    preferred = (job for job in candidates if job["links"] or rank(job)[0] < len(anchors))
     advanced = set()
+    preferred = deque(job["id"] for job in candidates if job["links"] or job["id"] in targets)
     order = [overview]
+
+    def pending(key):
+        job = by_id[key]
+        if job["children"]:
+            if key in advanced:
+                return
+            for child in job["children"]:
+                yield from pending(child)
+        elif key not in remaining:
+            return
+        yield job
+
+    def schedule(jobs):
+        for job in jobs:
+            if job["children"]:
+                advanced.add(job["id"])
+            else:
+                remaining.pop(job["id"])
+            order.append(job)
+
     while remaining:
         slots = SURVEY_LIMIT - len(order) % SURVEY_LIMIT
-        if parent := next(preferred, None):
-            # At most three children and one parent fit even in the first
-            # window, which also pays for the overview.
-            for child in parent["children"]:
-                if child in remaining:
-                    order.append(remaining.pop(child))
-                    slots -= 1
-            order.append(parent)
-            advanced.add(parent["id"])
-            slots -= 1
+        while preferred and preferred[0] in advanced:
+            preferred.popleft()
+        if preferred:
+            # Start both sides of the first matching example before filling
+            # in other prerequisites. A large comparison can span several windows.
+            parent = preferred.popleft()
+            matches = targets.get(parent)
+            steps = comparisons[matches[0]] if matches else [by_id[parent]]
+            for step in steps:
+                schedule(pending(step["id"]))
+            slots = -len(order) % SURVEY_LIMIT
+            if version >= 3:
+                # Fit whole groups before filling spare slots with leaves.
+                # Schedules 3 and 4 only considered explicit comparisons here.
+                for key in preferred if version >= 5 else targets:
+                    if not slots:
+                        break
+                    group = list(islice(pending(key), slots + 1))
+                    if len(group) <= slots:
+                        schedule(group)
+                        slots -= len(group)
         for job in islice(available, slots):
             order.append(remaining.pop(job["id"]))
 
+    if version >= 4:
+        # The last components can fill a window before their integrations run.
+        # Keep their ranking across the boundary, even with no components left.
+        for key in preferred:
+            schedule(pending(key))
     order.extend(job for level in levels[1:] for job in level if job["id"] not in advanced)
     return order

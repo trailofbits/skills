@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import subprocess
 import sys
 import tempfile
@@ -13,11 +14,18 @@ from pathlib import Path
 
 import survey
 from behaviors import read_priorities
-from checks import issues, project_tests, validate_collection
+from checks import (
+    current_tests,
+    git_origin,
+    github_repository,
+    issues,
+    project_tests,
+    validate_collection,
+)
 from evidence import require
 from review import ROLES, gaps, next_role, packet, render, validate
 from spot_checks import BATCHES, assignments, draw, validate_draw
-from structure import EXCLUDED, inventory, structure, validate_structure
+from structure import EXCLUDED, inventory, structure, validate_structure, worktree_root
 
 SCHEMA = 3
 READERS = ("survey", *ROLES)
@@ -29,6 +37,48 @@ def timestamp():
 
 def run_key(inv):
     return f"payne-{inv['revision'][:12]}-{inv['fingerprint'][:12]}"
+
+
+def project_identity(root: Path, inv: dict) -> tuple[str, str]:
+    """Use the origin for issue lookup. Save only the digest of root and origin."""
+    origin = git_origin(root) if inv["revision"] != "unversioned" else ""
+    repo = github_repository(origin)
+    identity = "github:" + repo.lower() if repo else "origin:" + origin
+    digest = hashlib.sha256(os.fsencode(root.resolve()) + b"\0" + os.fsencode(identity))
+    return origin, digest.hexdigest()
+
+
+def check_project(root: Path, state: dict) -> None:
+    origin, digest = project_identity(root, state["inventory"])
+    if "project_sha256" in state:
+        require(
+            state["project_sha256"] == digest,
+            "Project root or Git origin changed. Start a fresh assessment.",
+        )
+    else:
+        # Bind later restores without claiming to verify the original root.
+        state["unverified_project"] = True
+        state["project_sha256"] = digest
+
+    # The digest identifies the checkout, not the source of an issue export.
+    # Linked pull requests can legitimately come from other repositories.
+    repo = github_repository(origin)
+    for item in state["issues"]["items"]:
+        url = item["url"].partition("?")[0].partition("#")[0]
+        base, section, number = url.strip().lower().rpartition("/issues/")
+        base = re.sub(r"^https://api\.github\.com(?::443)?/repos/", "https://github.com/", base)
+        saved = github_repository(base) if section else None
+        if not saved:
+            continue
+        require(
+            not repo or saved.lower() == repo.lower(),
+            "The issue repository differs from Git origin. Collect matching issues.",
+        )
+        # A supplied GitHub link identifies the issue even without an origin.
+        require(
+            number.partition("/")[0].lstrip("0") == str(item["number"]),
+            "The issue number differs from its URL. Collect matching issues.",
+        )
 
 
 def check_revision(root, inv, revision):
@@ -57,6 +107,7 @@ def check_revision(root, inv, revision):
 def collect(args, root, inv):
     priorities = read_priorities(args.priorities)
     state = {"schema": SCHEMA, "started": timestamp(), "inventory": inv, "draw": draw(args.draw)}
+    origin, state["project_sha256"] = project_identity(root, inv)
     if args.context:
         dossier = args.context.read_text(encoding="utf-8")
         require(
@@ -74,9 +125,10 @@ def collect(args, root, inv):
         isinstance(cmd, list) and all(isinstance(s, str) for s in cmd),
         "Test command must be a JSON list of arguments",
     )
-    state["issues"] = issues(root, args.issues)
-    state["tests"] = project_tests(root, inv["files"], args.image, cmd)
+    state["issues"] = issues(root, args.issues, origin)
+    state["tests"] = project_tests(root, inv, args.image, cmd)
     require(inventory(root, inv["scope"]) == inv, "Source changed during collection")
+    check_project(root, state)
     survey.initialize(state, priorities)
     return state
 
@@ -94,7 +146,8 @@ def restore(path, root, inv, *, reuse_collection=False, priorities=None):
     require(not state.get("blocked"), "Blocked collection must run again in a fresh directory")
     validate_structure(inv, state.get("structure", {}))
     validate_draw(state.get("draw"))
-    validate_collection(state)
+    validate_collection(state, root, inv["files"])
+    check_project(root, state)
     if "context" in state:
         dossier = state["context"]
         require(
@@ -104,7 +157,16 @@ def restore(path, root, inv, *, reuse_collection=False, priorities=None):
     if reuse_collection:
         # Rebuild the plan. No saved reader output or scheduling decision can
         # answer a question for the new review.
-        fields = ("inventory", "structure", "issues", "tests", "draw", "context")
+        fields = (
+            "inventory",
+            "structure",
+            "issues",
+            "tests",
+            "draw",
+            "context",
+            "project_sha256",
+            "unverified_project",
+        )
         fresh = {key: state[key] for key in fields if key in state}
         fresh.update(schema=SCHEMA, started=timestamp(), collection_schema=state["schema"])
         survey.initialize(fresh, read_priorities(priorities))
@@ -125,9 +187,15 @@ def encode(value):
     )
 
 
-def save(run, state):
+def save(run, state, root):
+    # Preserve the original observations on disk. Readers, decisions and
+    # reports all use the same view of what those observations establish.
+    assessment = encode(state)
+    if "tests" in state:
+        state = dict(state, tests=current_tests(state["tests"]))
     inv = state["inventory"]
-    limits = gaps(state)
+    coverage = survey.progress(state, root) if "survey" in state else None
+    limits = gaps(state, coverage)
     status = "blocked" if state.get("blocked") else "partial" if limits else "complete"
     manifest = {
         "schema": SCHEMA,
@@ -137,7 +205,7 @@ def save(run, state):
         "revision": inv["revision"],
         "scope": inv["scope"],
         "fingerprint": inv["fingerprint"],
-        "coverage": survey.progress(state) if "survey" in state else None,
+        "coverage": coverage,
         "spot_checks": [
             job
             for stage in BATCHES
@@ -164,7 +232,7 @@ def save(run, state):
         "next": next_role(state),
     }
     files = {
-        "assessment.json": encode(state),
+        "assessment.json": assessment,
         "report.md": render(state, manifest).encode(errors="backslashreplace"),
         "manifest.json": encode(manifest),
     }
@@ -185,6 +253,8 @@ def main():
         parser.add_argument("root", type=Path)
         if action != "key":
             parser.add_argument("run", type=Path)
+        else:
+            parser.add_argument("--json", action="store_true", help="Include the output exclusion")
         if action in READERS:
             mode = parser.add_mutually_exclusive_group()
             mode.add_argument("--from-file", action="store_true", help="Read the run's ROLE.json")
@@ -204,13 +274,15 @@ def main():
             parser.add_argument("--context", type=Path)
     args = cli.parse_args()
     root = args.root.resolve(strict=True)
+    excluded = worktree_root(root) or root
     if args.action == "key":
-        print(run_key(inventory(root, args.scope)))
+        name = run_key(inventory(root, args.scope))
+        print(json.dumps({"name": name, "exclude_root": str(excluded)}) if args.json else name)
         return
     run = args.run.resolve()
     require(
-        not run.is_relative_to(root) and ".git" not in run.parts,
-        "Choose an output directory outside the project and Git metadata",
+        not run.is_relative_to(excluded) and ".git" not in run.parts,
+        "Choose an output directory outside the project, its Git worktree and Git metadata",
     )
     if args.action == "prepare":
         require(not (args.resume and args.priorities), "Resume uses the original priorities")
@@ -251,7 +323,7 @@ def main():
         else:
             validate(root, state, args.action, answer)
             state[args.action] = answer
-    print(json.dumps(save(run, state)))
+    print(json.dumps(save(run, state, root)))
 
 
 if __name__ == "__main__":

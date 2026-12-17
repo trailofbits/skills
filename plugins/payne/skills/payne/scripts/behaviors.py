@@ -1,12 +1,20 @@
 """Follow up to three user-visible examples from the overview through adjudication."""
 
+import ast
 import json
+import unittest
 from pathlib import Path
 
-from checks import assertion_seen
+from checks import assertion_failures
+from coverage_plan import comparison_steps
 from evidence import check_sources, require, text
 
 LIMIT = 3
+_MAX_TEST_BYTES = 256 * 1024
+_CHECKS = {
+    "self": {name for name in dir(unittest.TestCase) if name.startswith("assert")} | {"fail"},
+    "pytest": {"raises", "fail", "warns"},
+}
 
 
 def read_priorities(path: Path | None) -> list[str]:
@@ -54,7 +62,7 @@ def validate_examples(root: Path, row: dict, priorities: list, files: set, lengt
         require(
             isinstance(anchors, list)
             and len(anchors) <= 2
-            and all(text(p) and p in files for p in anchors)
+            and all(isinstance(p, str) and p in files for p in anchors)
             and len(set(anchors)) == len(anchors),
             f"Select up to two distinct implementation files in scope for {key}",
         )
@@ -91,12 +99,7 @@ def bundles(state: dict) -> list[dict]:
         groups = {path: owners[path] for path in item["files"]}
         integration = ""
         if len(set(groups.values())) > 1:
-            integration = next(
-                job["id"]
-                for level in state["plan"][1:]
-                for job in level
-                if paths.issubset(job["files"])
-            )
+            integration = comparison_steps(state["plan"], paths)[-1]["id"]
         # Offer exact, checked citations for the implementation and a few
         # direct callers. A call alone says nothing about a test's assertion.
         pairs = []
@@ -195,30 +198,102 @@ def validate_comparisons(root: Path, state: dict, role: str, answer: dict, lengt
         )
         if source:
             check_sources(root, [source], files, lengths)
+            require(
+                _assertion_at(root, source) is not False,
+                f"Cite the line that starts the assertion for {key} or leave test_source empty",
+            )
 
 
-def test_evidence(tests: dict, row: dict) -> dict:
+def _test_tree(path: Path) -> ast.Module | None:
+    """Read a bounded Python source file without importing the project."""
+    if path.suffix.lower() != ".py":
+        return None
+    try:
+        with path.open("rb") as stream:
+            data = stream.read(_MAX_TEST_BYTES + 1)
+        if len(data) <= _MAX_TEST_BYTES:
+            return ast.parse(data.decode("utf-8-sig"))
+    except (OSError, SyntaxError, ValueError, RecursionError):
+        pass
+    return None
+
+
+def _assertion_at(root: Path, source: str) -> bool | None:
+    """Keep reader predictions separate from assertions we can identify."""
+    path, _, number = source.rpartition(":")
+    if Path(path).suffix.lower() in {".md", ".rst", ".txt"}:
+        return False
+    tree = _test_tree(root / path)
+    if tree is None:
+        return None
+    line = int(number)
+    for node in ast.walk(tree):
+        if getattr(node, "lineno", None) != line:
+            continue
+        if isinstance(node, ast.Assert):
+            return True
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            owner, method = node.func.value, node.func.attr
+            if isinstance(owner, ast.Name) and method in _CHECKS.get(owner.id, ()):
+                return True
+    return False
+
+
+def _direct_assertion(root: Path, source: str, case: str) -> bool:
+    """A line shared by inputs cannot identify which one the reader meant."""
+    path, _, number = source.rpartition(":")
+    if not case.startswith(path + "::"):
+        return False
+    *classes, name = case[len(path) + 2 :].split("::")
+    if "[" in name or (tree := _test_tree(root / path)) is None:
+        return False
+    body = tree.body
+    for owner in classes:
+        matches = [n for n in body if isinstance(n, ast.ClassDef) and n.name == owner]
+        if len(matches) != 1:
+            return False
+        body = matches[0].body
+    functions = [
+        n for n in body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == name
+    ]
+    if len(functions) != 1:
+        return False
+    # A different statement can raise AssertionError on the same line.
+    # Nested statements can also see several inputs in a single case.
+    line = int(number)
+    statements = [n for n in functions[0].body if n.lineno <= line <= n.end_lineno]
+    return (
+        len(statements) == 1
+        and isinstance(statements[0], ast.Assert)
+        and statements[0].lineno == line
+    )
+
+
+def test_evidence(tests: dict, row: dict, root: Path) -> dict:
     """Infer discrimination from two predictions, and execution only from the run."""
     predictions = {row["test_current"], row["test_alternative"]}
     effect = "unknown"
-    if "unknown" not in predictions:
-        effect = "distinguishes" if len(predictions) == 2 else "misses"
     source = row["test_source"]
+    if source and "unknown" not in predictions and _assertion_at(root, source):
+        effect = "distinguishes" if len(predictions) == 2 else "misses"
+    failures = assertion_failures(tests, source)
+    direct = len(failures) == 1 and _direct_assertion(root, source, failures[0])
     return {
         "id": row["id"],
         "source": source,
         "effect": effect,
-        "execution": "failed" if assertion_seen(tests, source) else "unconfirmed",
+        "execution": "failed" if direct else "unconfirmed",
+        "failed_cases": failures,
     }
 
 
-def progress(state: dict) -> dict:
+def progress(state: dict, root: Path) -> dict:
     rows = state.get("adjudicator", {}).get("comparisons", [])
     total = len(examples(state))
     return {
         "behaviors_total": total,
         "behaviors_pending": total - len(rows),
-        "behavior_tests": [test_evidence(state["tests"], row) for row in rows],
+        "behavior_tests": [test_evidence(state["tests"], row, root) for row in rows],
         **{
             f"behaviors_{result}": sum(row["result"] == result for row in rows)
             for result in ("supported", "contradicted", "unresolved")

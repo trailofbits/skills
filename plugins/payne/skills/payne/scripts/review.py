@@ -2,6 +2,7 @@
 
 import json
 import re
+import shlex
 from pathlib import Path
 
 import behaviors
@@ -22,14 +23,14 @@ def next_role(state: dict) -> str:
     if state.get("blocked"):
         return "done"
     if survey.pending(state):
-        return "survey"
+        return "resume" if survey.at_limit(state) else "survey"
     return next((role for role in ROLES if role not in state), "done")
 
 
 def packet(state: dict) -> str:
     """Give the challenger statements and anchors without the writer's argument."""
     role = next_role(state)
-    if role == "done":
+    if role in ("done", "resume"):
         return ""
     if role == "survey":
         return json.dumps(survey.assignments(state))
@@ -42,6 +43,7 @@ def packet(state: dict) -> str:
     data["structure"] = dict(
         state["structure"], module_links=links[:100], other_links=max(0, len(links) - 100)
     )
+    data["structure"].pop("node_counts", None)
     if role in ("writer", "adjudicator"):
         data["coverage"] = state["survey"]
         data["concerns"] = survey.concerns(state)
@@ -185,11 +187,19 @@ def _decision(claim: dict, row: dict) -> None:
             )
 
 
-def gaps(state: dict) -> list[str]:
+def gaps(state: dict, coverage: dict | None) -> list[str]:
     limits = [state["blocked"]] if state.get("blocked") else []
+    if state.get("unverified_project"):
+        limits.append(
+            "Cannot verify the original project for this older checkpoint. Collect again."
+        )
+    if "structure" in state and "node_counts" not in state["structure"]:
+        limits.append(
+            "This older checkpoint lacks node counts by file. Collect again to verify them."
+        )
     if "survey" in state:
         limits.extend(survey.gaps(state))
-    for group in ("structure", "issues", "tests", "writer"):
+    for group in ("inventory", "structure", "issues", "tests", "writer"):
         limits.extend(state.get(group, {}).get("gaps", []))
     for job, row in observations(state):
         if row["result"] == "unknown":
@@ -197,22 +207,37 @@ def gaps(state: dict) -> list[str]:
     for row in state.get("adjudicator", {}).get("decisions", []):
         if row["verdict"] == "unresolved":
             limits.append(f"Unresolved claim {row['id']}.")
-    for row in state.get("adjudicator", {}).get("comparisons", []):
+    rows = state.get("adjudicator", {}).get("comparisons", [])
+    tests = coverage["behavior_tests"] if coverage else []
+    for row, test in zip(rows, tests, strict=True):
         if row["result"] == "unresolved":
             limits.append(f"Unresolved behavior {row['id']}. {row['observed']}")
-        test = behaviors.test_evidence(state["tests"], row)
         if test["execution"] == "failed" and row["test_current"] == "pass":
             limits.append(
                 f"{row['id']} predicted a pass at {test['source']}, but the assertion failed."
             )
     pending = next_role(state)
-    if pending != "done":
+    if pending == "resume":
+        limits.append("Survey reader limit reached. Resume from assessment.json to continue.")
+    elif pending != "done":
         limits.append(f"Awaiting {pending} review.")
     return list(dict.fromkeys(limits))
 
 
-def plain(s: str) -> str:
-    return re.sub(r"([\\`*_[\]<>#|])", r"\\\1", " ".join(s.split()))
+def plain(s: str, *, code: bool = False) -> str:
+    if not s.isprintable() or s.startswith(" ") or s.endswith(" ") or "  " in s:
+        # A single-line JSON string makes tabs and boundary spaces explicit.
+        s = json.dumps(s, ensure_ascii=False)
+        code = True
+    if code:
+        # Escape Markdown delimiters and line breaks JSON leaves unescaped.
+        literal = re.sub(
+            r"[`|\x85\u2028\u2029]",
+            lambda m: f"\\u{ord(m[0]):04x}",
+            s,
+        )
+        return f"`{literal}`"
+    return re.sub(r"([\\`*_[\]<>#|&~])", r"\\\1", s)
 
 
 def _behavior_report(state: dict, coverage: dict) -> list[str]:
@@ -260,7 +285,12 @@ def _behavior_report(state: dict, coverage: dict) -> list[str]:
                     if test["execution"] == "failed"
                     else "execution unconfirmed"
                 )
-                lines.append(f"- Assertion at {plain(ref)} — {status}.")
+                lines.append(f"- Cited line {plain(ref)} — {status}.")
+                if test["failed_cases"] and test["execution"] == "unconfirmed":
+                    cases = ", ".join(plain(name, code=True) for name in test["failed_cases"])
+                    lines.append(
+                        f"- This line failed in {cases}. The line alone cannot identify the input."
+                    )
             else:
                 lines.append("- Assertion execution unconfirmed. No assertion cited.")
             if row["claim_id"]:
@@ -323,7 +353,13 @@ def render(state: dict, manifest: dict) -> str:
                 "",
             ]
         if tests["command"]:
-            lines += [f"Test command — {plain(' '.join(tests['command']))}", ""]
+            # An indented code block preserves shell quoting and repeated spaces.
+            # Keep control characters on one line in the CLI's JSON format.
+            command = tests["command"]
+            if all(arg.isprintable() for arg in command):
+                lines += ["Test command", "", "    " + shlex.join(command), ""]
+            else:
+                lines += ["Test arguments (JSON)", "", "    " + json.dumps(command), ""]
         if state["survey"] and not final:
             lines += ["### Preliminary observations", ""]
             by_id = survey.jobs(state)
@@ -411,8 +447,12 @@ def render(state: dict, manifest: dict) -> str:
                 lines += ["Regression check — " + plain(d["test"]), ""]
             if d["issue_status"] in {"current", "unclear"}:
                 ticket = tickets[claim["issue"]]
+                # PR numbers are local to a repository. Keep the supplied URL
+                # as literal text, even when the export contains Markdown.
                 changes = [
-                    f"#{pr['number']}"
+                    f"PR {pr['number']} at {plain(pr['url'], code=True)}"
+                    if text(pr.get("url"))
+                    else f"#{pr['number']}"
                     for pr in ticket["closedByPullRequestsReferences"]
                     if isinstance(pr, dict) and type(pr.get("number")) is int and pr["number"] > 0
                 ]

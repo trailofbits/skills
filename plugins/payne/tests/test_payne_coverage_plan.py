@@ -152,6 +152,31 @@ def test_early_integration_prefers_distinct_pairs_to_call_frequency():
     assert sorted(j["id"] for j in priority) == sorted(j["id"] for j in review_order(levels))
 
 
+@pytest.mark.parametrize("extra_pair", [True, False])
+def test_fallback_pair_order_after_the_last_component(extra_pair):
+    files = [f"{group}/{n}.py" for group in "abcdefg" for n in range(6)]
+    links = [
+        {"source": f"{group}/0.py", "target": f"{group}/{n}.py", "calls": 100}
+        for group in "abcdefg"
+        for n in range(1, 6)
+    ]
+    for a, b, calls in [("a", "b", 40), ("b", "c", 30), ("d", "e", 10), ("f", "g", 1)]:
+        links.append({"source": f"{a}/0.py", "target": f"{b}/0.py", "calls": calls})
+    if extra_pair:
+        links.append({"source": "g/0.py", "target": "f/0.py", "calls": 1})
+    levels = plan({"files": files}, {"module_links": links})
+    early, frequent, last = levels[1]
+    examples = [{"files": ["a/0.py", "b/0.py"]}, {"files": ["f/0.py"]}]
+    order = review_order(levels, examples)
+    assert order[4] == early
+    first, second = (last, frequent) if extra_pair else (frequent, last)
+    assert order[7] == first and order[10] == second
+    old = review_order(levels, examples, version=4)
+    assert not any(job["kind"] == "component" for job in old[9:])
+    assert old[9:11] == [first, second]
+    assert review_order(levels, examples, version=3)[9:11] == [frequent, last]
+
+
 def test_example_spanning_components_can_advance_without_graph_evidence():
     files = [f"p{i:02}.py" for i in range(48)]
     levels = plan({"files": files}, {"module_links": []})
@@ -159,7 +184,48 @@ def test_example_spanning_components_can_advance_without_graph_evidence():
     assert not any(j["children"] for j in review_order(levels)[:9])
     anchors = [{"files": [j["files"][0], j["files"][-1]]} for j in (last, first)]
     ordered = review_order(levels, anchors)
-    assert [j for j in ordered[:9] if j["children"]] == [last]
+    assert [j for j in ordered[:9] if j["children"]] == [last, first]
+    assert ordered.index(first) + 1 == 8
     assert ordered[1:3] == levels[0][-2:]
     assert not last["links"]
     assert next(j for j in review_order(levels, anchors[::-1]) if j["children"]) == first
+
+
+def test_fill_window_skips_a_larger_join_and_counts_shared_work_once():
+    files = [f"p{i:03}.py" for i in range(60)]
+    levels = plan({"files": files}, {"module_links": []})
+    first, second, _, _ = levels[1]
+    # The second choice needs the whole tree. The third fits in four calls.
+    anchors = [{"files": [files[a], files[b]]} for a, b in [(0, 17), (0, 59), (18, 35)]]
+    ordered = review_order(levels, anchors)
+    assert [job for job in ordered[:9] if job["children"]] == [first, second]
+    assert ordered[8] == second
+    assert len(ordered) == len({job["id"] for job in ordered}) == sum(map(len, levels))
+    assert all(
+        set(job["children"]) <= {j["id"] for j in ordered[:i]} for i, job in enumerate(ordered)
+    )
+
+    # The first choice covers two components. Its parent can now finish
+    # within the same allowance, including the sibling's two components.
+    anchors = [{"files": [files[a], files[b]]} for a, b in [(36, 47), (36, 59)]]
+    ordered = review_order(levels, anchors)
+    assert ordered.index(levels[2][-1]) + 1 == 8
+
+
+def test_incidental_link_does_not_displace_a_selected_comparison():
+    files = [f"{group}/{n}.py" for group in "abcdefgh" for n in range(6)]
+    links = [
+        {"source": f"{group}/0.py", "target": f"{group}/{n}.py", "calls": 10}
+        for group in "abcdefgh"
+        for n in range(1, 6)
+    ]
+    links.append({"source": "a/0.py", "target": "b/0.py", "calls": 1})
+    levels = plan({"files": files}, {"module_links": links})
+    examples = [
+        {"files": ["a/0.py"]},  # This example does not require the a-to-b link.
+        {"files": ["g/0.py", "h/0.py"]},
+        {"files": ["d/0.py", "f/0.py"]},
+    ]
+    first = review_order(levels, examples)[:9]
+    assert [j["id"] for j in first if j["children"]] == ["I3", "I2"]
+    assert any("a/0.py" in j["files"] for j in first if j["kind"] == "component")

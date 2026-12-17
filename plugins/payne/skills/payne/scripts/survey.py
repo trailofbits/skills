@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import behaviors
-from coverage_plan import SURVEY_LIMIT, plan, review_order
+from coverage_plan import SURVEY_LIMIT, SURVEY_SCHEDULE, plan, review_order
 from evidence import check_line, require, text
 
 PARALLELISM = 3
@@ -12,23 +12,37 @@ PARALLELISM = 3
 def initialize(state: dict, priorities: list[str] | None = None) -> None:
     state["priorities"] = priorities or []
     state["plan"] = plan(state["inventory"], state["structure"])
+    state["survey_schedule"] = SURVEY_SCHEDULE
     state["survey"] = []
     state["survey_restarts"] = []
 
 
 def resume(state: dict) -> None:
-    """A mid-window restart gets a fresh allowance without losing the old batch boundaries."""
+    """Record the new invocation even when the previous one used all nine readers."""
     offset = len(state["survey"])
     starts = state["survey_restarts"]
-    if pending(state) and (offset - (starts[-1] if starts else 0)) % SURVEY_LIMIT:
+    if pending(state) and offset > (starts[-1] if starts else 0):
         starts.append(offset)
+
+
+def at_limit(state: dict) -> bool:
+    starts = state["survey_restarts"]
+    return len(state["survey"]) - (starts[-1] if starts else 0) >= SURVEY_LIMIT
+
+
+def _order(state: dict) -> list[dict]:
+    # Preserve old batch boundaries. Schedule 1 advanced only first-level
+    # joins and schedule 2 advanced one preferred comparison per window.
+    return review_order(
+        state["plan"], behaviors.examples(state), version=state.get("survey_schedule", 1)
+    )
 
 
 def _batches(state: dict):
     """Never dispatch a parent with its children or split a submitted batch."""
     # Restore validates the overview before its examples can affect scheduling.
     yield state["plan"][0][:1]
-    order = review_order(state["plan"], behaviors.examples(state))
+    order = _order(state)
     restarts = set(state["survey_restarts"])
     start, offset = 0, 1
     while offset < len(order):
@@ -58,6 +72,8 @@ def jobs(state: dict) -> dict:
 
 
 def assignments(state: dict) -> list[dict]:
+    if at_limit(state):
+        return []
     complete = {row["id"]: row for row in state["survey"]}
     by_id = jobs(state)
     result = []
@@ -105,7 +121,8 @@ def _validate(
         )
         path, line = entry["path"], entry["line"]
         require(
-            text(path) and path in files and path not in seen, f"Unexpected path for {key}: {path}"
+            isinstance(path, str) and path in files and path not in seen,
+            f"Unexpected path for {key}: {path!r}",
         )
         require(text(entry["observation"]), f"Explain the evidence or omission for {path}")
         if line is None:
@@ -126,6 +143,7 @@ def _validate(
 
 
 def submit(root: Path, state: dict, answer: dict) -> None:
+    require(not at_limit(state), "Survey limit reached. Use --resume in a fresh directory.")
     batch = pending(state)
     require(
         batch
@@ -144,6 +162,8 @@ def submit(root: Path, state: dict, answer: dict) -> None:
 def restore(root: Path, state: dict) -> None:
     """Only complete batches from the same plan may advance the review."""
     behaviors.validate_priorities(state["priorities"])
+    version = state.get("survey_schedule", 1)
+    require(type(version) is int and 1 <= version <= SURVEY_SCHEDULE, "Unknown survey schedule")
     require(state["plan"] == plan(state["inventory"], state["structure"]), "Coverage plan changed")
     rows = state["survey"]
     require(isinstance(rows, list), "Expected saved coverage reviews")
@@ -189,7 +209,7 @@ def gaps(state: dict):
                 yield f"{row['id']} omitted {entry['path']}: {entry['observation']}"
 
 
-def progress(state: dict) -> dict:
+def progress(state: dict, root: Path) -> dict:
     by_id = jobs(state)
     completed = {row["id"] for row in state["survey"]}
     integrations = {key for key, job in by_id.items() if job["kind"] == "integration"}
@@ -218,11 +238,7 @@ def progress(state: dict) -> dict:
         "reviews_total": len(by_id),
         "integrations_completed": len(integrations & completed),
         "integrations_total": len(integrations),
-        "pending": [
-            job["id"]
-            for job in review_order(state["plan"], behaviors.examples(state))
-            if job["id"] not in completed
-        ],
-        **behaviors.progress(state),
+        "pending": [job["id"] for job in _order(state) if job["id"] not in completed],
+        **behaviors.progress(state, root),
         "concerns": len(concerns(state)),
     }

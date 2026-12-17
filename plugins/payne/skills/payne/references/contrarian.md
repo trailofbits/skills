@@ -86,7 +86,7 @@ per behavior, in order. Use an empty list for no selections.
   `contradicted` if it disagrees, or `unresolved` if the evidence cannot decide.
   An example with a `gap` remains unresolved. Carry a disagreement into a
   maintenance claim with a proposed regression check.
-- In `test_source`, cite an existing assertion as one `path:line` string.
+- In `test_source`, cite the first line of an existing assertion as `path:line`.
   Copy the full path including the extension from the inventory. Choose
   the closest available assertion even if it exercises a different operation.
   Predict `test_current` and `test_alternative` as `pass`, `fail` or `unknown`.
@@ -96,8 +96,9 @@ per behavior, in order. Use an empty list for no selections.
   the assertion, the two predictions must agree.
 - In `test_reason`, explain both predictions. When no assertion is available,
   use an empty `test_source`, two `unknown` predictions and explain why.
-  The controller compares the predictions and separately looks for evidence
-  that the assertion ran. A suite result cannot settle either question.
+  The controller records the predictions separately from execution. It can
+  recognize Python `assert`, unittest assertions and common pytest checks.
+  When it cannot verify the syntax, the effect stays unknown.
 
 Before returning, check each claim against the packet. Every strength and
 maintenance claim needs at least one exact `path:line` citation, including

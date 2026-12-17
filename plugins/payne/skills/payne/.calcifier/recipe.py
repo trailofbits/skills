@@ -130,7 +130,9 @@ class Adjudicator:
 
 @output_type
 class Progress:
-    next: Literal["done", "survey", "writer", "sample", "challenger", "recheck", "adjudicator"]
+    next: Literal[
+        "done", "resume", "survey", "writer", "sample", "challenger", "recheck", "adjudicator"
+    ]
     packet: str
     status: Literal["complete", "partial", "blocked"]
     hashes: dict[str, str]
@@ -139,13 +141,22 @@ class Progress:
 @step
 def select_run(project: str, scope: str) -> str:
     result = run_command(
-        ["python3", "-B", str(resource("scripts/payne.py")), "key", project, "--scope", scope],
+        [
+            "python3",
+            "-B",
+            str(resource("scripts/payne.py")),
+            "key",
+            project,
+            f"--scope={scope}",
+            "--json",
+        ],
         timeout_seconds=180,
         mutating=False,
     )
     if result.exit_code:
         fail(result.stderr)
-    name = result.stdout.strip()
+    destination = json.loads(result.stdout)
+    name = destination["name"]
     if not name.startswith("payne-") or Path(name).name != name:
         fail("Expected one Payne directory name")
     return str(
@@ -162,7 +173,7 @@ def select_run(project: str, scope: str) -> str:
                 "recheck.json",
                 "adjudicator.json",
             ),
-            exclude_roots=(project,),
+            exclude_roots=(destination["exclude_root"],),
         )
     )
 
@@ -266,7 +277,7 @@ def spot(item: tuple[str, str]) -> str:
 
 @step
 def deliver(run: str, progress: Progress, resume_hint: str) -> str:
-    if progress.next != "done" and not (progress.next == "survey" and progress.status == "partial"):
+    if progress.next != "done" and not (progress.next == "resume" and progress.status == "partial"):
         fail("Incomplete review. Resume the last saved assessment.")
     for name in ("assessment.json", "manifest.json", "report.md"):
         digest = progress.hashes.get(name)
@@ -276,7 +287,7 @@ def deliver(run: str, progress: Progress, resume_hint: str) -> str:
     report = (Path(run) / "report.md").read_text(encoding="utf-8")
     emit(progress.status, name="status")
     emit(run, name="directory")
-    if progress.next == "survey":
+    if progress.next == "resume":
         emit(resume_hint, name="resume")
     return emit(report, name="report")
 
@@ -304,21 +315,22 @@ def payne(
 ) -> str:
     project = str(Path(root).resolve())
     run = select_run(project, scope)
-    options = ["--scope", scope, "--issues", issues, "--command", json.dumps(command or [])]
+    # Bind values to their options so a name like -legacy stays a path.
+    options = [f"--scope={scope}", f"--issues={issues}", "--command", json.dumps(command or [])]
     if revision:
-        options.extend(["--revision", revision])
+        options.append(f"--revision={revision}")
     if image:
-        options.extend(["--image", image])
+        options.append(f"--image={image}")
     if resume:
-        options.extend(["--resume", resume])
+        options.append(f"--resume={resume}")
     if reuse_collection:
-        options.extend(["--reuse-collection", reuse_collection])
+        options.append(f"--reuse-collection={reuse_collection}")
     if priorities:
-        options.extend(["--priorities", priorities])
+        options.append(f"--priorities={priorities}")
     if draw:
-        options.extend(["--draw", draw])
+        options.append(f"--draw={draw}")
     if context:
-        options.extend(["--context", context])
+        options.append(f"--context={context}")
     progress = checkpoint("prepare", project, run, options)
     resume_hint = (
         f'Repeat --input "root={project}" --input "scope={scope}" '
@@ -367,13 +379,13 @@ if __name__ == "__main__":
 _CALCIFIER_COMPILATION = "compiled"
 _CALCIFIER_SKILL = {
     "path": "../SKILL.md",
-    "sha256": ("51642a2744293a6c5b0d61023df193d76657ac83ed8575c3ef993ff3fc136e21"),
+    "sha256": ("598e0616dd41eb3128a1acd5a999196e3d0db44c24982e07079408a08fc98e36"),
 }
 _CALCIFIER_RESOURCES = [
     {
         "path": "references/contrarian.md",
-        "sha256": ("a6a898a893ddd4b6a39a56056500230404911b44dd6abc0722afdb17e940c086"),
-        "size": 11667,
+        "sha256": ("b312b918e18eab50a0924979261cfcd95386070db28e48c007186b2d6acf3eae"),
+        "size": 11738,
         "source": None,
     },
     {
@@ -384,20 +396,20 @@ _CALCIFIER_RESOURCES = [
     },
     {
         "path": "scripts/behaviors.py",
-        "sha256": ("6ceb661f31437bd91f3e3bb4da5a24def214703f01dc160c62988a62a784a1d8"),
-        "size": 9217,
+        "sha256": ("eee2f181bf672eaa70b86da313dae3a8de64e6f3a8768ce67287e90ebf4ff787"),
+        "size": 12210,
         "source": None,
     },
     {
         "path": "scripts/checks.py",
-        "sha256": ("bccddd4f78372e1924cb6df413653858fb6b43539a682947138f328408cf5c83"),
-        "size": 17712,
+        "sha256": ("5f174af3ee66f5f8d5d317c7dc36e4131b060bb7d7124ff0361261406aede632"),
+        "size": 42079,
         "source": None,
     },
     {
         "path": "scripts/coverage_plan.py",
-        "sha256": ("b060cff431445b60960808057571780cbee5f2bad4a90163899f8c51e9af2811"),
-        "size": 6043,
+        "sha256": ("007159670920093dc83307be31c5e747616b70b786b7b55f59e8819487a3bfbb"),
+        "size": 8658,
         "source": None,
     },
     {
@@ -414,14 +426,20 @@ _CALCIFIER_RESOURCES = [
     },
     {
         "path": "scripts/payne.py",
-        "sha256": ("43feddcf3d259338bbe72c62a79b2128e436b7843d3dbafbd9f90e18b769f062"),
-        "size": 10115,
+        "sha256": ("be52d6f20d97c2d6f657cdf8fd6b2b73046a0c51f1c5ef3ba72bd1005f855411"),
+        "size": 13028,
         "source": None,
     },
     {
         "path": "scripts/review.py",
-        "sha256": ("a5de3cc10d900fde58c25bf662ed3ecf1ecdcebe8417d8ebf2c365eb1858877f"),
-        "size": 19102,
+        "sha256": ("2fdeef4e1146dfc4f0896f3c34d4f9d1ba3b9f19e5613ef1eacda02dbbdca10e"),
+        "size": 21230,
+        "source": None,
+    },
+    {
+        "path": "scripts/runner_probe.py",
+        "sha256": ("4f1524965b056cd9c81048c52108a52972d976004d2a3001f96fefdd04ec6d04"),
+        "size": 8288,
         "source": None,
     },
     {
@@ -432,14 +450,14 @@ _CALCIFIER_RESOURCES = [
     },
     {
         "path": "scripts/structure.py",
-        "sha256": ("42c65d8cb3bd7547d42649b1f5bf63b1f9204e193c64aa323d54d85c8ac4c34f"),
-        "size": 11028,
+        "sha256": ("8c5b98a543da39b2dc67aea589714e68077f3ca7a6e5ceb7d9b80868f351fa8f"),
+        "size": 18307,
         "source": None,
     },
     {
         "path": "scripts/survey.py",
-        "sha256": ("2b1fc56ca34006258c2802e69e908f20e77d609be7aad95e7f20b6081c8bef3e"),
-        "size": 8724,
+        "sha256": ("31d49bc46c578190659a85b38e4e108e5ede1e9818cb8dbb89caf6f51c566739"),
+        "size": 9420,
         "source": None,
     },
 ]
