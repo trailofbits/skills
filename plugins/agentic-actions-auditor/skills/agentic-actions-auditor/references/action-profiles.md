@@ -167,9 +167,10 @@ Or pass the `--sandbox` flag in CLI arguments.
 # DANGEROUS: AI output executed as code
 - run: eval "${{ steps.inference.outputs.result }}"
 
-# SAFE: AI output stored and validated before use
-- run: |
-    RESULT='${{ steps.inference.outputs.result }}'
+# SAFE: AI output passed via env, never interpolated into script text
+- env:
+    RESULT: ${{ steps.inference.outputs.result }}
+  run: |
     echo "$RESULT"  # display only, no execution
 ```
 
