@@ -31,6 +31,9 @@ from pathlib import Path
 ERROR = "error"
 WARNING = "warning"
 
+# Extensions that stop working, or are refused, when checked out with CRLF.
+LF_ONLY_SUFFIXES = (".js", ".mjs", ".sh", ".bats", ".py")
+
 # Agent definitions and skills read their tool restrictions from *different* keys.
 # Getting this wrong is silent: the frontmatter still parses, the restriction is
 # simply ignored and the agent inherits everything.
@@ -164,7 +167,7 @@ SCAN_SKIP_DIRS = frozenset({".venv", "venv", "node_modules", "__pycache__", ".gi
 
 # Floor for --self-test, set to the exact number of assertions the fixtures run. There is
 # no slack on purpose: dropping one has to be a deliberate edit here, not a silent loss.
-SELF_TEST_MINIMUM = 113
+SELF_TEST_MINIMUM = 115
 
 
 @dataclass
@@ -829,6 +832,37 @@ def find_forbidden_sidecars(repo_root: Path) -> list[str]:
     return errors
 
 
+def find_unpinned_line_endings(repo_root: Path) -> tuple[list[str], int]:
+    """Scripts under plugins/ that a checkout is allowed to rewrite with CRLF.
+
+    Git for Windows defaults to `core.autocrlf=true`. A CRLF workflow is refused by
+    Claude Code and a CRLF shell script fails in Linux bash, so `.gitattributes` has to
+    pin them to LF.
+    """
+    listing = subprocess.run(
+        ["git", "ls-files", "--eol", "-z", "--", "plugins"],
+        cwd=repo_root,
+        capture_output=True,
+        encoding="utf-8",
+        check=True,
+    ).stdout
+
+    unpinned = []
+    scanned = 0
+    for record in filter(None, listing.split("\0")):
+        info, path = record.split("\t", 1)
+        if path.endswith(LF_ONLY_SUFFIXES):
+            scanned += 1
+            if "eol=lf" not in info:
+                unpinned.append(path)
+
+    if not unpinned:
+        return [], scanned
+    return [
+        f"{len(unpinned)} script(s) are not pinned to eol=lf in .gitattributes, e.g. {unpinned[0]}"
+    ], scanned
+
+
 def check_dependabot_lockfiles(repo_root: Path) -> list[str]:
     """Every uv directory in dependabot.yml must carry a committed uv.lock.
 
@@ -1210,7 +1244,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.allow_no_bump and args.base_ref:
         print("version-increment check skipped: no-version-bump label is applied")
     result = validate_plugins(plugins_to_check, repo_root, base_ref)
+    eol_errors, scripts_scanned = find_unpinned_line_endings(repo_root)
+    for msg in eol_errors:
+        result.add("<repo>", msg)
     report(result)
+
+    if scripts_scanned == 0:
+        print("\n✗ line-ending scan matched no scripts at all — discovery is broken")
+        return 1
 
     # A full scan that resolved zero references means the extractor broke, not that
     # every plugin is clean. Reporting success there is the exact failure this guards.
@@ -1981,6 +2022,16 @@ def _self_test_guards(ran: list[str]) -> None:
         _build_demo(root)
         _write(root / ".agents" / "skills" / "demo.md", "sidecar\n")
         _check(ran, "forbidden .agents tree", any(".agents" in e for e in _errors_for(root)))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _write(root / "plugins" / "demo" / "workflows" / "go.js", "// go\n")
+        for cmd in (["git", "init", "-q"], ["git", "add", "-A"]):
+            subprocess.run(cmd, cwd=root, check=True, capture_output=True)
+        errs, scanned = find_unpinned_line_endings(root)
+        _check(ran, "unpinned script is reported", scanned == 1 and any("go.js" in e for e in errs))
+        _write(root / ".gitattributes", "* text=auto eol=lf\n")
+        _check(ran, "pinned script is accepted", find_unpinned_line_endings(root) == ([], 1))
 
     _check(ran, "makefile and CI pin the same ruff", _check_ruff_parity() is None)
 
