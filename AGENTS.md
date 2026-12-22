@@ -308,6 +308,8 @@ Each of these fails the build. There is no value in checking any of it by hand:
   `plugins/modern-python/` itself, `.md`/`.py` under a `tests`/`evals*` directory (quoted
   expectations), and code blocks carrying `allow-legacy-python: <reason>` — the reason is
   required.
+- Every `.js`, `.mjs`, `.sh`, `.bats` and `.py` file under `plugins/` is pinned to `eol=lf`
+  by `.gitattributes`, so a Windows checkout does not rewrite it with CRLF
 - No `.codex/`, `.opencode/`, `.agents/`, or `plugins/*/.codex-plugin/` sidecars
 - A committed `uv.lock` for every uv directory listed in `.github/dependabot.yml`
 - Both loadability checks pass under the real Claude Code and Codex CLIs
