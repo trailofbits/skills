@@ -76,9 +76,12 @@ Replace `{targetDir}` with the source-tree root chosen for the task. If Claude
 Code leaves the repository-standard `{baseDir}` placeholder literal, use
 `"${CLAUDE_SKILL_DIR}/scripts/build_slice_packet.py"` for the script path.
 
-The PEP 723 script requires Python 3.12+ and resolves Trailmark 0.5.x with
-`uv`. If execution fails, report the error. Do not substitute hand-selected
-source or an unbounded repository dump.
+The PEP 723 script requires Python 3.12+ and resolves Trailmark 0.5 or newer
+with `uv`. It records the builder version in `selection.trailmark_version`
+and checks the APIs, graph schema and record fields used to select source.
+See the [shared compatibility guide](../../references/compatibility.md).
+If execution fails, report the error. Do not substitute hand-selected source
+or an unbounded repository dump.
 
 Before delegation, verify:
 
@@ -146,7 +149,7 @@ context, stop delegating and handle or escalate the task in the coordinator.
 - `anchor_exceeds_budget`: switch to a meaningful `--line-range` or raise the explicit budget.
 - `path_not_found` or `entrypoint_path_not_found`: increase depth only with a clear reason; otherwise report the static-analysis gap.
 - `no_source`, `stale_source`, or `path_outside_root`: do not delegate the affected slice.
-- `unsupported_trailmark`: install or select Trailmark 0.5.x; do not silently use a different schema.
+- `unsupported_trailmark`: select Trailmark 0.5 or newer with the reported APIs and graph schema; do not downgrade solely because the version is newer.
 - `trailmark_analysis_failed`: correct the reported language/parser failure before delegating.
 - `io_error`: a filesystem failure (permissions, symlink loop); fix the target tree and retry.
 

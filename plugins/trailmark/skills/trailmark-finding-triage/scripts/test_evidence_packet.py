@@ -6,23 +6,17 @@ import argparse
 import importlib.util
 import json
 import re
-import shutil
 import subprocess
 import sys
 import types
+from importlib.metadata import version
 from pathlib import Path
 
 import pytest
+from packaging.version import Version
+from trailmark.query.api import QueryEngine
 
 SCRIPT = Path(__file__).resolve().parent / "evidence_packet.py"
-
-
-def uv() -> str:
-    # Fail rather than skip: a skipped run leaves the script unexercised while CI is green.
-    path = shutil.which("uv")
-    if path is None:
-        pytest.fail("uv is not on PATH; evidence_packet.py runs under `uv run`")
-    return path
 
 
 APP = """from flask import Flask, request
@@ -76,10 +70,7 @@ def run(project: Path, *findings: str, extra: tuple[str, ...] = ()) -> subproces
     args = [a for f in findings for a in ("--finding", f)]
     return subprocess.run(
         [
-            uv(),
-            "run",
-            "--quiet",
-            "--no-project",
+            sys.executable,
             str(SCRIPT),
             "--target",
             str(project),
@@ -107,13 +98,15 @@ def test_reachable_sink_has_paths_and_taint(packet):
     assert f["entrypoint_paths"][0]["trust_level"] == "untrusted_external"
     assert f["tainted"] is True and f["entrypoint_reachable"] is True
     assert f["callers"] == ["svc.app:upload"]
-    assert packet["trailmark_version"].startswith("0.5")
+    assert packet["trailmark_version"] == version("trailmark")
+    assert Version(packet["trailmark_version"]) >= Version("0.5")
 
 
 def test_range_spanning_two_functions_lists_both_and_picks_narrowest(packet):
     f = packet["findings"][1]
     ids = [m["id"] for m in f["matches"]]
-    assert set(ids) == {"svc.store:parse", "svc.store:load"}
+    assert {"svc.store:parse", "svc.store:load"} <= set(ids)
+    assert set(ids) <= {"svc.store:parse", "svc.store:load", "svc.store:load.inner"}
     assert f["bound_node"] == "svc.store:parse" and f["binding"].startswith("ambiguous")
 
 
@@ -139,9 +132,7 @@ def test_bad_arguments(project, tmp_path):
     assert run(project, "svc/store.py").returncode == 2
     proc = subprocess.run(
         [
-            uv(),
-            "run",
-            "--quiet",
+            sys.executable,
             str(SCRIPT),
             "--target",
             str(tmp_path / "nope"),
@@ -159,8 +150,49 @@ def test_module_declaration_binds_and_diagnostics_are_explicit(project):
     assert proc.returncode == 0, proc.stderr
     packet = json.loads(proc.stdout)
     assert packet["findings"][0]["binding_kind"] == "module"
+    graph = packet["graph"]
+    assert any("coverage" in message for message in graph["limitations"])
+    if callable(getattr(QueryEngine, "parse_diagnostics", None)):
+        assert graph["parser_diagnostics_available"] is True
+        assert graph["parse_diagnostics"] == []
+        assert graph["source_file_counts"]["python"] == 3
+    else:
+        assert graph["parse_diagnostics"] is None
+        assert graph["parser_diagnostics_available"] is (graph["parser_errors"] is not None)
+    if callable(getattr(QueryEngine, "source_policy", None)):
+        assert graph["source_policy"]["files"]
+        assert graph["source_status_counts"]["inspected"] == 3
+    else:
+        assert graph["source_policy"] is None
+
+
+def test_minimum_trailmark_has_explicit_coverage_gaps(project):
+    proc = subprocess.run(
+        [
+            "uv",
+            "run",
+            "--no-project",
+            "--resolution",
+            "lowest-direct",
+            "--with",
+            "trailmark>=0.5",
+            "python",
+            str(SCRIPT),
+            "--target",
+            str(project),
+            "--finding",
+            "svc/store.py:1",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, proc.stderr
+    packet = json.loads(proc.stdout)
+    assert Version(packet["trailmark_version"]) == Version("0.5")
+    assert packet["findings"][0]["binding_kind"] == "module"
     assert packet["graph"]["parser_diagnostics_available"] is False
-    assert packet["graph"]["limitations"]
+    assert packet["graph"]["source_policy"] is None
+    assert any("no parser diagnostics" in msg for msg in packet["graph"]["limitations"])
 
 
 def test_subdirectory_target_and_ambiguous_paths(project, monkeypatch, tmp_path):
@@ -211,19 +243,63 @@ def test_container_and_procedure_binding_ignores_null_locations(tmp_path):
 
 def test_empty_graph_and_output_failure_are_clear(project, tmp_path):
     proc = run(project, "svc/store.py:5", extra=("--language", "solidity"))
-    assert proc.returncode == 2 and "no nodes" in proc.stderr and not proc.stdout
+    assert proc.returncode == 2 and not proc.stdout
+    assert "no nodes" in proc.stderr or "No source files inspected" in proc.stderr
     proc = run(project, "svc/store.py:5", extra=("--out", str(tmp_path)))
     assert proc.returncode == 2 and "cannot write" in proc.stderr
     assert "Traceback" not in proc.stderr
 
 
 def test_output_summary_preserves_complete_packet(project, tmp_path):
-    full = json.loads(run(project, "svc/store.py:5").stdout)
+    inline = json.loads(run(project, "svc/store.py:5").stdout)
     out = tmp_path / "complete.json"
-    proc = run(project, "svc/store.py:5", extra=("--out", str(out)))
+    proc = subprocess.run(
+        [
+            "uv",
+            "run",
+            "--no-project",
+            str(SCRIPT),
+            "--target",
+            str(project),
+            "--language",
+            "python",
+            "--finding",
+            "svc/store.py:5",
+            "--out",
+            str(out),
+        ],
+        capture_output=True,
+        text=True,
+    )
     assert proc.returncode == 0, proc.stderr
-    assert json.loads(out.read_text()) == full
-    assert json.loads(proc.stdout)["complete_evidence_on_disk"] is True
+    full = json.loads(out.read_text())
+    assert full["findings"][0]["bound_node"] == inline["findings"][0]["bound_node"]
+    assert "evidence_totals" not in full["graph"]
+    delivery = json.loads(proc.stdout)
+    assert delivery["complete_evidence_on_disk"] is True
+    assert delivery["findings"] == delivery["bound"] == 1
+    assert "graph" not in delivery
+
+
+def test_inline_inventory_keeps_totals_and_full_file(tmp_path):
+    target = tmp_path / "target"
+    target.mkdir()
+    for index in range(15):
+        (target / f"sample{index}.py").write_text(f"def work():\n    return call{index}()\n")
+    out = tmp_path / "full.json"
+    saved = run(target, "sample0.py:1", extra=("--out", str(out)))
+    printed = run(target, "sample0.py:1")
+    assert saved.returncode == printed.returncode == 0, saved.stderr + printed.stderr
+    full, inline = json.loads(out.read_text()), json.loads(printed.stdout)
+    assert full["findings"] == inline["findings"]
+    graph = inline["graph"]
+    for field, key in (("source_policy", "files"), ("call_resolution", "unresolved_by_callee")):
+        if full["graph"][field] is None:
+            assert graph[field] is None
+            continue
+        records = full["graph"][field][key]
+        assert len(records) == graph["evidence_totals"][f"{field}.{key}"] == 15
+        assert graph[field][key] == records[:10]
 
 
 def test_real_class_and_solidity_contract_declarations(tmp_path):
@@ -265,7 +341,7 @@ def test_nested_matches_are_labelled_nested_not_ambiguous(tmp_path):
 RECIPES = SCRIPT.parent.parent / "references" / "query-recipes.md"
 
 
-def test_query_recipes_run_on_trailmark_05(project):
+def test_query_recipes_run_on_selected_trailmark(project):
     """The manual route must work too: run every recipe block from query-recipes.md."""
     blocks = re.findall(r"```python\n(.*?)```", RECIPES.read_text(), flags=re.S)
     code = "\n".join(blocks).replace("{targetDir}", str(project))
@@ -273,17 +349,7 @@ def test_query_recipes_run_on_trailmark_05(project):
     code = code.replace("{bound_node}", "svc.store:parse")
     code += "\nimport json\nprint(json.dumps([tainted, entry_reachable, boundary, high_blast]))\n"
     proc = subprocess.run(
-        [
-            uv(),
-            "run",
-            "--quiet",
-            "--no-project",
-            "--with",
-            "trailmark>=0.5,<0.6",
-            "python",
-            "-c",
-            code,
-        ],
+        [sys.executable, "-c", code],
         capture_output=True,
         text=True,
     )

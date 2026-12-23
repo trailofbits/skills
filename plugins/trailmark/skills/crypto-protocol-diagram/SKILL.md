@@ -5,6 +5,10 @@ description: "Extracts protocol message flow from source code, RFCs, academic pa
 
 # Crypto Protocol Diagram
 
+When using Trailmark for source structure, follow the
+[shared compatibility guide](../../references/compatibility.md). Specification-only
+diagramming does not require Trailmark.
+
 Produces a Mermaid `sequenceDiagram` (written to file) and an ASCII sequence
 diagram (printed inline) from either:
 

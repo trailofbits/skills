@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["pytest>=9", "trailmark>=0.5,<0.6"]
+# dependencies = ["packaging", "pytest>=9", "trailmark>=0.5"]
 # ///
 """Tests for the Trailmark source-slice packet builder."""
 
@@ -527,13 +527,68 @@ def test_optional_proxy_is_omitted_with_warning(
     assert any("no source span" in warning for warning in packet["warnings"])
 
 
+@pytest.mark.parametrize("installed", ["not-a-version", "0.4.99", "0.5.0rc1", "0.5.0.dev0"])
 def test_invalid_version_is_a_stable_slice_error(
+    installed: str,
     monkeypatch: pytest.MonkeyPatch,
     source_root: Path,
 ) -> None:
-    monkeypatch.setattr(build_slice_packet, "version", lambda _package: "not-a-version")
+    monkeypatch.setattr(build_slice_packet, "version", lambda _package: installed)
     with pytest.raises(SlicePacketError) as caught:
         load_trailmark_graph(source_root, "auto")
+    assert caught.value.code == "unsupported_trailmark"
+
+
+@pytest.mark.parametrize("installed", ["0.5", "0.6", "0.10.0", "0.125.2", "1.0", "1.0.0"])
+def test_version_gate_accepts_compatible_release_strings(
+    installed: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(build_slice_packet, "version", lambda _package: installed)
+    (tmp_path / "sample.py").write_text("def main():\n    return 1\n", encoding="utf-8")
+    graph, languages = load_trailmark_graph(tmp_path, "python")
+    assert graph.trailmark_version == installed
+    assert "python" in languages
+    assert graph.resolve_symbol("main")
+
+
+def test_missing_api_is_a_stable_slice_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from trailmark.query.api import QueryEngine
+
+    monkeypatch.setattr(QueryEngine, "attack_surface", None)
+    with pytest.raises(SlicePacketError, match="attack_surface") as caught:
+        load_trailmark_graph(tmp_path, "python")
+    assert caught.value.code == "unsupported_trailmark"
+
+
+def test_unknown_graph_schema_is_rejected(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from trailmark.query.api import QueryEngine
+
+    original = QueryEngine.to_json
+
+    def newer_schema(engine: QueryEngine) -> str:
+        graph = json.loads(original(engine))
+        graph["schema_version"] = 2
+        return json.dumps(graph)
+
+    (tmp_path / "sample.py").write_text("def main():\n    return 1\n", encoding="utf-8")
+    monkeypatch.setattr(QueryEngine, "to_json", newer_schema)
+    with pytest.raises(SlicePacketError, match="graph JSON schema") as caught:
+        load_trailmark_graph(tmp_path, "python")
+    assert caught.value.code == "unsupported_trailmark"
+
+
+@pytest.mark.parametrize(
+    "export",
+    [
+        {"nodes": {"pkg:main": {"kind": "function", "location": {}}}, "edges": []},
+        {"nodes": {}, "edges": [{"source": "a", "target": "b", "kind": "calls"}]},
+    ],
+)
+def test_incompatible_graph_records_are_rejected(export: dict) -> None:
+    with pytest.raises(SlicePacketError) as caught:
+        build_slice_packet.validate_graph_export(export, "1.0")
     assert caught.value.code == "unsupported_trailmark"
 
 
@@ -576,8 +631,9 @@ def test_cli_invalid_target_is_structured_json_on_stderr(
 
 
 def test_real_trailmark_integration(tmp_path: Path) -> None:
-    """Build and slice a real graph when Trailmark is installed."""
-    pytest.importorskip("trailmark")
+    """Build and slice a real graph using the selected test runtime."""
+    from importlib.metadata import version
+
     (tmp_path / "sample.py").write_text(
         "def helper(value: int) -> int:\n"
         "    return value + 1\n\n"
@@ -601,6 +657,8 @@ def test_real_trailmark_integration(tmp_path: Path) -> None:
     )
     assert "python" in languages
     assert "helper" in rendered
+    assert packet["selection"]["trailmark_version"] == version("trailmark")
+    assert version("trailmark") in build_slice_packet.render_markdown(packet)
     assert json.loads(rendered)["schema_version"] == packet["schema_version"]
 
     with pytest.raises(SlicePacketError) as caught:

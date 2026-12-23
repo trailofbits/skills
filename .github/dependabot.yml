@@ -4,7 +4,7 @@
 #      pyproject.toml and uv.lock is gitignored (.gitignore:18). Dependabot was
 #      resolving an empty manifest and reporting nothing, indefinitely.
 #   2. Two script directories carrying real dependencies were uncovered:
-#      trailmark's slicing-code-context (trailmark>=0.5,<0.6) and yara-authoring's
+#      trailmark's slicing-code-context (trailmark>=0.5) and yara-authoring's
 #      rule scripts (yara-x>=0.10.0).
 #
 # Ecosystem is `uv`, not `pip`, per the house standard. Only directories with a

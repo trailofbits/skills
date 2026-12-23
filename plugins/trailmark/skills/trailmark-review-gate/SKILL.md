@@ -11,6 +11,9 @@ allowed-tools:
 
 # Trailmark Review Gate
 
+Use the [shared compatibility guide](../../references/compatibility.md). Build
+both sides with the same runtime, language selection, and source policy.
+
 Apply deterministic security gate rules to Trailmark structural diff evidence.
 This skill does not replace line-level review. It produces a compact structural
 packet reviewers can cite while they inspect the code.
@@ -65,8 +68,9 @@ Run `graph-evolution` or equivalent Trailmark before/after graph analysis.
 Both snapshots must run `engine.preanalysis()` so taint, privilege-boundary,
 blast-radius, complexity, and entrypoint signals are available.
 
-Record Trailmark version and any feature probes. If graph construction fails,
-emit `UNKNOWN`.
+Record the builder version for each graph and any feature probes. Rebuild
+mismatched exports with the same runtime. If the pair cannot be rebuilt or graph
+construction fails, emit `UNKNOWN`.
 
 ### Step 3: Normalize Changes
 

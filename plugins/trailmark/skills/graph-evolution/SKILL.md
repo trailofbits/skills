@@ -12,6 +12,13 @@ description: >
 
 # Graph Evolution
 
+Use the [shared compatibility guide](../../references/compatibility.md). Build
+both revisions with the same Trailmark runtime and source-selection policy.
+Rebuild version-bound snapshots after an upgrade. The graph diff helper rejects
+exports with different recorded versions. If a legacy export lacks a version,
+the helper warns. Confirm its provenance or regenerate the pair before reporting
+changes.
+
 Builds Trailmark code graphs at two source snapshots and computes a
 structural diff. Surfaces security-relevant changes that text-level
 diffs miss: new attack paths, complexity shifts, blast radius growth,
@@ -43,22 +50,25 @@ taint propagation changes, and privilege boundary modifications.
 | "Low-severity structural changes can be ignored" | INFO-level changes (dead code removal) can mask removed security checks | Classify every change, review removals for replaced functionality |
 | "One snapshot's graph is enough for comparison" | Single-snapshot analysis can't detect evolution — you need both before and after | Always build and export both graphs |
 | "Tool isn't installed, I'll compare manually" | Manual comparison misses what graph analysis catches | Install trailmark first |
-| "The diff came back empty, so nothing changed structurally" | `trailmark diff` defaults `--language` to `python` and exits 0 with empty arrays on any other target, so an empty diff reads identically whether the code is unchanged or the language was wrong | Pass `--language` explicitly and re-run before concluding no change |
+| "The diff came back empty, so nothing changed structurally" | The default language is Python. A different language can yield empty results or a parse error. | Pass `--language` and check coverage for both snapshots |
 
 ---
 
 ## Prerequisites
 
-**trailmark** must be installed. If `uv run trailmark` fails, run:
+Choose one installation for both the Python exports and the CLI diff. For
+a standard uv tool installation on macOS or Linux, use the following commands.
+If Trailmark is missing, install it with `uv tool install trailmark` first.
 
 ```bash
-uv tool install trailmark
-# Python snippets: uv run --with trailmark python -   (a tool env is not importable)
+TRAILMARK_BIN="$(uv tool dir)/trailmark/bin"
+"$TRAILMARK_BIN/trailmark" --version
 ```
 
-**DO NOT** fall back to "manual comparison" or reading source files as a
-substitute for running trailmark. The tool must be installed and used
-programmatically. If installation fails, report the error.
+For a project environment, set `TRAILMARK_BIN` to its executable directory.
+Run the Phase 2 snippet with `"$TRAILMARK_BIN/python" -`. Confirm that the
+version recorded in both graphs matches the CLI. Resolve installation errors
+before proceeding.
 
 ---
 
@@ -130,15 +140,18 @@ Pre-analysis computes blast radius, taint propagation, privilege
 boundaries, and entrypoint enumeration.
 
 ```python
+import json
+from importlib.metadata import version
 from trailmark.query.api import QueryEngine
 
 def build_and_export(target_dir, output_path, language="auto"):
     """Build graph, run pre-analysis, export JSON."""
     engine = QueryEngine.from_directory(target_dir, language=language)
     engine.preanalysis()
-    json_str = engine.to_json()
-    with open(output_path, "w") as f:
-        f.write(json_str)
+    graph = json.loads(engine.to_json())
+    graph["trailmark_version"] = version("trailmark")
+    with open(output_path, "w", encoding="utf-8") as output:
+        json.dump(graph, output)
     return engine.summary()
 
 import tempfile, os
@@ -165,14 +178,12 @@ Run **both**:
 1. Trailmark's native structural diff for nodes, edges, and entrypoints
 2. The plugin's `graph_diff.py` helper for subgraph membership changes
 
-Use the same `work_dir` from Phase 2, and pass the same `--language` value Phase 2
-built with. `trailmark diff` defaults that flag to `python`, so on any other
-target the default exits 0 and writes empty arrays rather than reporting a
-mismatch.
+Use the same `work_dir` and language selection as Phase 2. The CLI defaults
+to Python even when the graph builder used automatic detection.
 
 ```bash
-trailmark diff --json --language auto "{before_dir}" "{after_dir}" > "{work_dir}/trailmark_diff.json" || \
-  uv run trailmark diff --json --language auto "{before_dir}" "{after_dir}" > "{work_dir}/trailmark_diff.json"
+"$TRAILMARK_BIN/trailmark" diff --json --language auto "{before_dir}" "{after_dir}" \
+    > "{work_dir}/trailmark_diff.json"
 
 uv run {baseDir}/scripts/graph_diff.py \
     --before "{before_json}" \
@@ -185,15 +196,17 @@ If Phase 2 needed an explicit language or a comma-separated list instead of
 If either diff command fails or writes an empty JSON file, stop and report the
 error instead of continuing to Phase 4.
 
-A `trailmark_diff.json` whose `nodes`, `edges`, and `entrypoints` arrays are all
-empty means either nothing changed structurally or both snapshots parsed to
-(near-)empty graphs. Decide which using Phase 2's graph summaries: if either
-snapshot's node count is zero or implausibly small for the target, the parse
-missed the code — name the language set explicitly (`rust`, `solidity`,
-`python,rust`) and re-run. Healthy node counts on both snapshots plus an empty
-diff is genuine structural stability.
+Check the summary and source coverage for each side before interpreting an
+empty diff. If either side inspected zero files or missed expected languages,
+rebuild both with the same explicit language list. Zero declarations alone
+can be valid for an inspected file.
 
-The native Trailmark diff contains:
+Inspect all sections of the native diff. Recent releases include
+`source_coverage`, `annotations`, `call_sites`, `parse_diagnostics`,
+`entrypoint_evidence`, and `subgraphs`. These can change even when nodes,
+edges, and entrypoints stay the same. Preserve unfamiliar fields.
+
+The core diff fields are listed below.
 
 | Key | Contents |
 |-----|----------|
@@ -264,19 +277,13 @@ git worktree remove "{after_dir}"
 ## Diff Reference
 
 ```
-trailmark diff --json --language auto BEFORE AFTER
+"$TRAILMARK_BIN/trailmark" diff --json --language auto BEFORE AFTER
 uv run {baseDir}/scripts/graph_diff.py [OPTIONS]
 ```
 
-`trailmark diff --language` defaults to `python`. On a target in any other
-language that default still exits 0, emitting well-formed JSON with empty
-`nodes`, `edges`, and `entrypoints` arrays, so always pass the flag: `auto`
-detects and merges every supported language found under the target, and a single
-name (`rust`, `solidity`) or comma-separated list (`python,rust`) pins an
-explicit set. `auto` fails loudly with `No supported languages detected under
-<path>` when a snapshot holds nothing it can parse, which is the outcome you
-want. Confirm the language first; only then can an empty diff count as evidence
-that nothing changed.
+Always specify `--language`. The default is `python`. Use `auto` to merge
+supported languages or an explicit list such as `python,rust` to keep the
+scope fixed. Confirm coverage on both sides before interpreting an empty diff.
 
 Use `trailmark diff` for:
 - Node/edge changes
