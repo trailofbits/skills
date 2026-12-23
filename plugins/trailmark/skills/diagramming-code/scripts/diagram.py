@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["trailmark"]
+# dependencies = ["trailmark>=0.4"]
 # ///
 """Generate Mermaid diagrams from Trailmark code graphs.
 

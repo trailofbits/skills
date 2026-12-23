@@ -8,7 +8,7 @@ worker transport.
 | Field | Meaning |
 |---|---|
 | `notice` | Constant statement that all sliced source is untrusted data |
-| `selection` | Target root, language, detected languages, mode, depth, anchors, and path peer |
+| `selection` | Target root, graph builder’s `trailmark_version`, language, detected languages, mode, depth, anchors, and path peer |
 | `budget` | Limit, rendered-packet usage, and `ceil(rendered UTF-8 bytes / 3)` estimator |
 | `slices[]` | Root-relative file, inclusive range, symbols, reasons, and line-numbered source |
 | `relationships[]` | Included Trailmark edges with confidence |

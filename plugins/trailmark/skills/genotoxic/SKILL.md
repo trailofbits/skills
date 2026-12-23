@@ -5,6 +5,9 @@ description: "Graph-informed mutation testing triage. Parses codebases with Trai
 
 # Genotoxic
 
+Use the [shared compatibility guide](../../references/compatibility.md) before
+building graph evidence for mutation triage.
+
 Combines mutation testing and necessist (test statement removal) with
 code graph analysis to triage findings into actionable categories:
 false positives, missing unit tests, and fuzzing targets.

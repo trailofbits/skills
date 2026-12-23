@@ -5,6 +5,9 @@ description: "Builds and queries multi-language source and binary code graphs fo
 
 # Trailmark
 
+Use the [shared compatibility guide](../../references/compatibility.md) for
+runtime selection, newer APIs, and upgrade-sensitive graph evidence.
+
 Parses source code into a directed graph of functions, classes, calls, and
 semantic metadata for security analysis.
 
@@ -38,7 +41,7 @@ semantic metadata for security analysis.
 | "Uncertain edges don't matter" | Dynamic dispatch is where type confusion bugs hide | Account for `uncertain` edges in security claims |
 | "Single-language analysis is enough" | Polyglot repos have FFI boundaries where bugs cluster | Use the correct `--language` flag per component |
 | "Complexity hotspots are the only thing worth checking" | Low-complexity functions on tainted paths are high-value targets | Combine complexity with taint and blast radius data |
-| "The docs mention a version-gated method, so I can call it anywhere" | Many environments still have Trailmark 0.2.x installed | Check the installed version or probe feature availability before using v0.4+/v0.5+ features |
+| "The docs mention a method, so every installation has it" | Optional APIs and output contracts vary by release | Record the runtime and probe the capability before using it |
 
 ---
 
@@ -61,29 +64,25 @@ to the user instead of silently switching to manual code reading.
 
 ## Version Gate
 
-Trailmark 0.4.0 expands the graph model and query surface, and 0.5.0 adds a
-SQL parser, repository-link configuration, and richer entrypoint metadata.
-Before using a feature listed as **v0.4+** or **v0.5+**, check the installed
-version:
+For the Quick Start commands, use the same launcher to check the CLI version
+and build the graph. If invoking the CLI directly, use `trailmark --version`
+and omit `uv run` from the commands throughout the session.
 
 ```bash
-trailmark --version 2>/dev/null || uv run trailmark --version 2>/dev/null
+uv run trailmark --version
 ```
 
-Compare the reported version numerically (not lexically). `0.4.0` or newer
-means the full v0.4 surface is available. The version command itself was added
-in 0.2.2, so a failure means either a pre-0.2.2 install or trailmark missing
-entirely — distinguish with `trailmark analyze --help`. When working
-programmatically, probe with `hasattr()` and fall back instead of assuming a
-v0.4-only method exists:
+The version labels below specify minimums. The shared compatibility guide
+covers releases after 0.5, including source-selection evidence, diagnostics,
+state and exception queries, snapshots, caller inventories, and constraints.
+After constructing a Python engine, query its capabilities in that process.
 
 ```python
-if hasattr(engine, "subgraph_edges"):
-    edges = engine.subgraph_edges("tainted")
-else:
-    # v0.2 fallback: filter engine.to_json() edges whose endpoints
-    # are both in engine.subgraph("tainted")
-    edges = []
+capabilities = {
+    name: callable(getattr(engine, name, None))
+    for name in ("source_policy", "parse_diagnostics", "caller_inventory")
+}
+coverage = engine.source_policy() if capabilities["source_policy"] else None
 ```
 
 **v0.2-safe baseline:** CLI `analyze`, `diff`, `entrypoints`, `augment`, and
@@ -120,8 +119,9 @@ parser metadata (interfaces excluded; `solidity_visibility`,
 `attributes` key when the node has attributes; TypeScript resolves receivers
 assigned with `new ConcreteClass()`; C# file-scoped namespaces.
 
-v0.5.0 adds no new `QueryEngine` methods, so `hasattr(engine, ...)` cannot
-detect it. Gate v0.5 features on the reported version, or probe structurally:
+Use a feature probe for v0.5 fields. When a version comparison is necessary,
+compare parsed versions with `packaging.version.Version` so that `0.10` sorts
+after `0.5`. For SQL support, check the node kinds directly.
 
 ```python
 from trailmark.models.nodes import NodeKind
@@ -146,9 +146,6 @@ uv run trailmark analyze --language auto --complexity 10 {targetDir}
 uv run trailmark entrypoints --language auto {targetDir}
 uv run trailmark diff --language auto --repo {repoDir} main HEAD --json
 
-# Version report (0.2.2+)
-uv run trailmark --version
-
 # v0.4+: native diagram command
 uv run trailmark diagram -t {targetDir} -T call-graph -f main --depth 2
 ```
@@ -156,12 +153,15 @@ uv run trailmark diagram -t {targetDir} -T call-graph -f main --depth 2
 ### Programmatic API
 
 ```python
+from importlib.metadata import version
+
 # trailmark.parse is a 0.3+ module; on 0.2.x import detect_languages from
 # trailmark.query.api instead (supported_languages has no 0.2.x equivalent)
 from trailmark.parse import detect_languages, supported_languages
 from trailmark.query.api import QueryEngine
 
-# Ask the installed Trailmark build what it supports
+trailmark_version = version("trailmark")
+print(trailmark_version)
 supported_languages()
 detect_languages("{targetDir}")
 
@@ -265,13 +265,10 @@ uv run trailmark analyze --language auto {targetDir}
 uv run trailmark analyze --language python,rust {targetDir}
 ```
 
-As of Trailmark 0.5.0, parser names include: `python`, `javascript`,
-`typescript`, `php`, `ruby`, `c`, `cpp`, `c_sharp`, `java`, `go`, `rust`,
-`solidity`, `cairo`, `circom`, `haskell`, `erlang`, `masm`, `swift`, `objc`,
-`kotlin`, `dart`, `move`, `tact`, `func`, `sway`, `rego`, `proto`, `thrift`,
-`graphql`, and `sql` (added in 0.5.0; PostgreSQL-oriented, `.sql` files).
-Treat this list as documentation, not a source of truth; call
-`supported_languages()` on the installed build before relying on a parser.
+Call `supported_languages()` on the selected runtime instead of relying on a
+fixed parser list. Recent releases include additional application, script, and
+proof/specification frontends. Auto mode can therefore inspect more files after
+an upgrade; use an explicit language list when the analysis scope must stay fixed.
 
 ## Repository Links (v0.5+)
 

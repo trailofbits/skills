@@ -267,6 +267,15 @@ def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     before = load_graph(args.before)
     after = load_graph(args.after)
+    before_version = before.get("trailmark_version")
+    after_version = after.get("trailmark_version")
+    if not before_version or not after_version:
+        print("Warning: cannot verify the Trailmark version of both exports", file=sys.stderr)
+    elif before_version != after_version:
+        sys.exit(
+            f"Trailmark versions differ ({before_version} and {after_version}). "
+            "Rebuild both graphs with the same runtime."
+        )
     diff = compute_diff(before, after)
     print(json.dumps(diff, indent=args.indent))
 

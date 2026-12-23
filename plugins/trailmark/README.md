@@ -2,48 +2,23 @@
 
 **Source code graph analysis for security auditing.** Parses code into queryable graphs of functions, classes, and calls, then uses that structure for native taint analyzer modeling, diagram generation, mutation testing triage, protocol verification, and differential review.
 
-The original graph skills support Trailmark 0.2.x through the 0.5.0 release line. Prefer
-`--language auto`, `trailmark.parse.detect_languages()` (0.3+), and
-`QueryEngine.preanalysis()` for the core workflow. Before using features added
-in v0.4.0 or v0.5.0, check the installed Trailmark version or probe for the
-method/CLI command first.
+The graph skills accept newer Trailmark releases. Prefer `--language auto`,
+`trailmark.parse.detect_languages()`, and
+`QueryEngine.preanalysis()` for the core workflow. Record the selected runtime
+and check optional APIs before using them.
 
-`taint-trace` uses `trailmark>=0.8.0,<0.9` from the package index and checks the
+`taint-trace` uses `trailmark>=0.8.0` from the package index and checks the
 required graph APIs directly. Its launcher needs `uv`; native taint analyzers are
 separate dependencies. See the [backend catalog](skills/taint-trace/references/catalog.md)
 for language routes and capability requirements.
 
 ## Compatibility
 
-Use this guard before relying on version-gated features:
-
-```bash
-trailmark --version 2>/dev/null || uv run trailmark --version 2>/dev/null
-```
-
-Compare the reported version numerically. If it is `0.4.0` or newer, the
-expanded v0.4 feature set is available; `0.5.0` or newer adds the v0.5 set.
-If the command is missing or reports an older version, stay on the v0.2-safe
-baseline — the `trailmark` skill's Version Gate section has the authoritative
-list. (The version CLI itself was added in 0.2.2, so a missing command can
-also mean trailmark is not installed at all.)
-
-v0.4.0 adds expanded parser coverage, explicit proxy nodes for unresolved
-calls, node origins (`source`, `proxy`, `binary`, `synthetic`), new edge kinds
-(`resolves_to`, `type_uses`, `specializes`, `corresponds_to`), subgraph edge
-and connection queries, generic/type-reference queries, the native
-`trailmark diagram` CLI, and binary graph augmentation via `augment_binary()`.
-
-v0.5.0 adds a PostgreSQL-oriented `sql` parser (with node kinds `schema`,
-`table`, `view`, `procedure`), the stable `.trailmark/links.toml`
-configuration for declaring cross-language/FFI/RPC/external links
-(external endpoints become `proxy.external:<symbol>` nodes), repository
-links/proxies/`type_uses` edges for single-language parses, Solidity
-entrypoints from parser metadata (visibility/mutability/overridden-by
-attributes, interfaces excluded), node attributes in `attack_surface()`
-entries, TypeScript constructed-receiver resolution, and C# file-scoped
-namespace support. It adds no new `QueryEngine` methods or CLI commands, so
-gate v0.5 features on the version number, not `hasattr()`.
+See the [shared compatibility guide](references/compatibility.md) for supported
+minimums, runtime selection, newer APIs, and graph/snapshot migration rules.
+The runtime requirements allow newer 0.x releases and 1.0. The helpers check
+the capabilities they use. Tests exercise published releases through 0.10.0
+and simulate future version strings against the current graph format.
 
 ## Prerequisites
 
@@ -128,6 +103,10 @@ trailmark/
 │   └── code-slice-worker.md          # Bounded worker, no repository tools.
 │                                     # Dispatch as `trailmark:code-slice-worker`
 ├── README.md
+├── references/compatibility.md
+├── scripts/
+│   ├── structural.py                 # Structural report with optional evidence file
+│   └── trailmark_evidence.py         # Shared inventory sampling and limitations
 ├── workflows/
 │   └── taint-trace-run.js            # /trailmark:taint-trace-run
 ├── tests/

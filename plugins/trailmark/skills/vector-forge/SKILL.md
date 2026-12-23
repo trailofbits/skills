@@ -5,6 +5,9 @@ description: "Mutation-driven test vector generation. Finds implementations of a
 
 # Vector Forge
 
+Use the [shared compatibility guide](../../references/compatibility.md) when
+building graph evidence for implementation test coverage.
+
 Uses mutation testing to systematically identify gaps in test vector
 coverage, then generates new test vectors that close those gaps.
 Measures effectiveness by comparing mutation kill rates before and after.

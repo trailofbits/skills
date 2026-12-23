@@ -6,7 +6,7 @@ Use `/trailmark:taint-trace-run` for staged orchestration, or use these interfac
 when a host executes the skill directly. Paths below use `<target>` for the target
 checkout. Keep run artifacts in its `.trailmark/taint-trace/` directory.
 Invoke the shell launcher with `uv` available; it resolves the published
-`trailmark>=0.8.0,<0.9` dependency declared by the helper.
+`trailmark>=0.8.0` dependency declared by the helper.
 
 ## Graph Context and Backend Selection
 
