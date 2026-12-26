@@ -249,6 +249,8 @@ DANGEROUS_INSTRUCTIONS = {
             "b.lt": "conditional branch may leak timing information if condition depends on secret data",
             "b.gt": "conditional branch may leak timing information if condition depends on secret data",
             "b.le": "conditional branch may leak timing information if condition depends on secret data",
+            "b.hs": "conditional branch may leak timing information if condition depends on secret data",
+            "b.lo": "conditional branch may leak timing information if condition depends on secret data",
             "beq": "conditional branch may leak timing information if condition depends on secret data",
             "bne": "conditional branch may leak timing information if condition depends on secret data",
             "bcs": "conditional branch may leak timing information if condition depends on secret data",
@@ -295,6 +297,10 @@ DANGEROUS_INSTRUCTIONS = {
             "blt": "conditional branch may leak timing information if condition depends on secret data",
             "bgt": "conditional branch may leak timing information if condition depends on secret data",
             "ble": "conditional branch may leak timing information if condition depends on secret data",
+            "bhs": "conditional branch may leak timing information if condition depends on secret data",
+            "blo": "conditional branch may leak timing information if condition depends on secret data",
+            "cbz": "compare-and-branch may leak timing information if value depends on secret data",
+            "cbnz": "compare-and-branch may leak timing information if value depends on secret data",
         },
     },
     # RISC-V 64-bit
@@ -1140,7 +1146,11 @@ class AssemblyParser:
             mnemonic = ""
             for part in parts:
                 # Skip addresses, hex bytes, file references
-                if part.startswith("0x") or re.match(r"^[0-9a-fA-F]{2,}$", part):
+                # known_instruction keeps instructions like 'bcc' 'ddb'
+                known_instruction = part.lower() in (self.errors | self.warnings)
+                if part.startswith("0x") or (
+                    re.match(r"^[0-9a-fA-F]{2,}$", part) and not known_instruction
+                ):
                     continue
                 if ":" in part and not part.endswith(":"):  # file:line reference
                     continue
