@@ -203,6 +203,28 @@ class TestAssemblyParser(unittest.TestCase):
         warning_violations = [v for v in violations if v.severity == Severity.WARNING]
         self.assertGreater(len(warning_violations), 0, "Should detect JE as warning")
 
+    def test_parse_arm_conditional_branches_as_warnings(self):
+        """Parser should detect ARM conditional branches as warnings."""
+        cases = [
+            ("arm", "cbz r0, .L2"),
+            ("arm", "cbnz r1, .L3"),
+            ("arm", "bhs .L2"),
+            ("arm", "blo .L2"),
+            ("arm", "bcc .L2"),
+            ("arm64", "b.hs .L2"),
+            ("arm64", "b.lo .L2"),
+            ("arm64", "bcc .L2"),
+        ]
+
+        for arch, instruction in cases:
+            with self.subTest(arch=arch, instruction=instruction):
+                parser = AssemblyParser(arch, "gcc")
+                _, violations = parser.parse(
+                    f"check_value:\n    {instruction}\n", include_warnings=True
+                )
+                warnings = [v for v in violations if v.severity == Severity.WARNING]
+                self.assertEqual(len(warnings), 1)
+
     def test_parse_no_false_positives_on_clean_code(self):
         """Parser should not flag clean constant-time code."""
         assembly = """
@@ -221,6 +243,18 @@ class TestAssemblyParser(unittest.TestCase):
 
         error_violations = [v for v in violations if v.severity == Severity.ERROR]
         self.assertEqual(len(error_violations), 0, "Clean code should have no violations")
+
+    def test_machine_code_gets_skipped(self):
+        """Parser should skip machine code."""
+        assembly = """
+        x.go:5  0x1234  54000043  BNE 2(PC)
+        """
+
+        parser = AssemblyParser("arm64", "go")
+        _, violations = parser.parse(assembly, include_warnings=True)
+
+        self.assertEqual(len(violations), 1, "BNE should be detected as warning")
+        self.assertEqual(violations[0].mnemonic, "BNE")
 
 
 class TestReportFormatting(unittest.TestCase):
