@@ -298,7 +298,7 @@ Each of these fails the build. There is no value in checking any of it by hand:
   namespaced), because a bare word in a sentence is not a dispatchable name; skills
   need only a delimited mention.
 - No hardcoded `/Users/…` or `/home/…` paths, in any `.md`, `.py`, `.json`, `.sh`,
-  `.bats`, `.yml` or `.toml` file under `plugins/`. `*-shim.bats` is exempt because
+  `.bats`, `.yml`, `.yaml` or `.toml` file under `plugins/`. `*-shim.bats` is exempt because
   those fixtures need literal paths, and `/path/to` and `/home/vscode` are treated as
   placeholders rather than somebody's home directory.
 - No documented command uses a form the `modern-python` shims refuse: `python <script>`,

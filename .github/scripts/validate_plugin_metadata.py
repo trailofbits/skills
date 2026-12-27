@@ -84,7 +84,10 @@ SEMVER_PATTERN = re.compile(r"^(\d+)\.(\d+)\.(\d+)")
 # conventionally lowercase, and a /Users/[A-Z]-only match misses nearly all of them.
 HARDCODED_PATH_PATTERN = re.compile(r"(?<![a-zA-Z])(?:/home/[A-Za-z]|/Users/[A-Za-z])")
 # Test fixtures and install scripts are where absolute paths hide.
-HARDCODED_PATH_SUFFIXES = (".md", ".py", ".json", ".sh", ".bats", ".yml", ".toml")
+# .yaml as well as .yml: the repo carries 100+ .yaml files (openai.yaml interfaces,
+# eval cases) against a single .yml, so scanning only .yml left nearly all YAML
+# unscanned for leaked home paths.
+HARDCODED_PATH_SUFFIXES = (".md", ".py", ".json", ".sh", ".bats", ".yml", ".yaml", ".toml")
 # The shim suites need literal /home/user paths.
 HARDCODED_PATH_EXEMPT_SUFFIX = "-shim.bats"
 # Placeholders, illustrative examples (`/Users/me/` in c-review's docs) and shared system
@@ -164,7 +167,7 @@ SCAN_SKIP_DIRS = frozenset({".venv", "venv", "node_modules", "__pycache__", ".gi
 
 # Floor for --self-test, set to the exact number of assertions the fixtures run. There is
 # no slack on purpose: dropping one has to be a deliberate edit here, not a silent loss.
-SELF_TEST_MINIMUM = 113
+SELF_TEST_MINIMUM = 114
 
 
 @dataclass
@@ -1571,6 +1574,17 @@ def _self_test_errors(ran: list[str]) -> None:
         _check(
             ran,
             "hardcoded /home path",
+            any("hardcodes an absolute user path" in e for e in _errors_for(root)),
+        )
+
+    with tempfile.TemporaryDirectory() as tmp:
+        # .yaml, not just .yml: most YAML in this repo uses the long suffix.
+        root = Path(tmp)
+        plugin = _build_demo(root)
+        _write(plugin / "skills" / "demo" / "agents" / "openai.yaml", "icon: /home/alice/icon.svg\n")
+        _check(
+            ran,
+            "hardcoded /home path in .yaml file",
             any("hardcodes an absolute user path" in e for e in _errors_for(root)),
         )
 
