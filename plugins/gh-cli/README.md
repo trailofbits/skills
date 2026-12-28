@@ -82,3 +82,10 @@ Cloned repositories are stored in session-scoped temp directories (`$TMPDIR/gh-c
 /plugin marketplace add trailofbits/skills
 /plugin install gh-cli
 ```
+
+### Windows and PowerShell
+
+Hook commands expand `CLAUDE_PLUGIN_ROOT` inside `bash` instead of in the shell
+that launches it, so they also work when Codex runs hooks through PowerShell
+(`pwsh -NoProfile -Command ...`) on Windows. Git for Windows Bash and `jq` must
+be on `PATH`.
