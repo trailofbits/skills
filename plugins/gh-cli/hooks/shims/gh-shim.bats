@@ -22,8 +22,8 @@ setup() {
 }
 
 teardown() {
-  rm -rf "$FAKE_GH_DIR"
   export PATH="$ORIG_PATH"
+  rm -rf "$FAKE_GH_DIR"
 }
 
 # Helper to run the shim and capture both stdout and stderr
@@ -343,4 +343,108 @@ assert_blocked() {
   done
   export PATH="${SHIM_DIR}:${path_without_gh}"
   run -127 bash -c '"$0" "$@" 2>&1' "$SHIM" pr list
+}
+
+# =============================================================================
+# Reentry: other gh shims or wrappers on PATH
+# =============================================================================
+# Each case runs gh under a 5 s perl alarm (macOS has no timeout). perl
+# puts gh in its own process group and kills the whole group on the alarm
+# (a loop exits 137): an alarm left pending across the shim's exec chain
+# can be lost, and a surviving loop would keep `run` waiting on its output.
+# `run` captures stdout and stderr together.
+
+# A second copy of this shim, in its own directory ($COPY_DIR)
+copy_shim() {
+  COPY_DIR="${BATS_TEST_TMPDIR}/copy"
+  mkdir -p "$COPY_DIR"
+  cp "$SHIM" "$COPY_DIR/gh"
+}
+
+@test "shim reentry: copy of the shim before it on PATH runs the real gh" {
+  copy_shim
+  export PATH="${COPY_DIR}:${SHIM_DIR}:${FAKE_GH_DIR}:${ORIG_PATH}"
+  run perl -e 'alarm shift; setpgrp; $SIG{ALRM} = sub { kill KILL => 0 }; system @ARGV; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' 5 gh pr list
+  assert_passthrough
+}
+
+@test "shim reentry: copy of the shim after it on PATH runs the real gh" {
+  copy_shim
+  export PATH="${SHIM_DIR}:${COPY_DIR}:${FAKE_GH_DIR}:${ORIG_PATH}"
+  run perl -e 'alarm shift; setpgrp; $SIG{ALRM} = sub { kill KILL => 0 }; system @ARGV; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' 5 gh pr list
+  assert_passthrough
+}
+
+@test "shim reentry: older shim without the fix on PATH runs the real gh" {
+  local old_dir="${BATS_TEST_TMPDIR}/old"
+  mkdir -p "$old_dir"
+  # Path scan of the shim before the fix: skips only its own directory
+  cat >"$old_dir/gh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+shim_dir="$(cd "$(dirname "$0")" && pwd)"
+IFS=: read -ra path_entries <<<"${PATH:-}"
+for dir in "${path_entries[@]}"; do
+  resolved="$(cd "$dir" 2>/dev/null && pwd)" || continue
+  [[ "$resolved" == "$shim_dir" ]] && continue
+  if [[ -x "$resolved/gh" ]]; then
+    set +e
+    exec "$resolved/gh" "$@"
+    echo "ERROR: gh-cli shim: failed to exec $resolved/gh (exit $?)" >&2
+    exit 126
+  fi
+done
+echo "ERROR: real gh binary not found on PATH" >&2
+exit 127
+EOF
+  chmod +x "$old_dir/gh"
+
+  export PATH="${old_dir}:${SHIM_DIR}:${FAKE_GH_DIR}:${ORIG_PATH}"
+  run perl -e 'alarm shift; setpgrp; $SIG{ALRM} = sub { kill KILL => 0 }; system @ARGV; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' 5 gh pr list
+  assert_passthrough
+
+  export PATH="${SHIM_DIR}:${old_dir}:${FAKE_GH_DIR}:${ORIG_PATH}"
+  run perl -e 'alarm shift; setpgrp; $SIG{ALRM} = sub { kill KILL => 0 }; system @ARGV; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' 5 gh pr list
+  assert_passthrough
+}
+
+@test "shim reentry: two shims and no real gh fail fast with an error" {
+  copy_shim
+  # A PATH with no real gh at all. Dropping every directory that holds a gh
+  # would also drop perl, rm and bash on Linux (gh ships in /usr/bin there),
+  # so the tools the shim and this test need are linked into one directory.
+  local tools_dir="${BATS_TEST_TMPDIR}/tools"
+  mkdir -p "$tools_dir"
+  local tool
+  for tool in bash perl grep dirname rm; do
+    ln -s "$(command -v "$tool")" "$tools_dir/$tool"
+  done
+  export PATH="${COPY_DIR}:${SHIM_DIR}:${tools_dir}"
+  run -127 perl -e 'alarm shift; setpgrp; $SIG{ALRM} = sub { kill KILL => 0 }; system @ARGV; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' 5 gh pr list
+  [[ "$output" == *"ERROR"* ]]
+}
+
+@test "shim reentry: wrapper that calls gh again stops with a loop error" {
+  local wrapper_dir="${BATS_TEST_TMPDIR}/wrapper"
+  mkdir -p "$wrapper_dir"
+  printf '#!/usr/bin/env bash\nexec gh "$@"\n' >"$wrapper_dir/gh"
+  chmod +x "$wrapper_dir/gh"
+  export PATH="${SHIM_DIR}:${wrapper_dir}:${FAKE_GH_DIR}:${ORIG_PATH}"
+  run perl -e 'alarm shift; setpgrp; $SIG{ALRM} = sub { kill KILL => 0 }; system @ARGV; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' 5 gh pr list
+  [[ $status -ne 0 ]]
+  [[ $status -ne 137 ]]
+  [[ "$output" == *"loop"* ]]
+}
+
+@test "shim reentry: real gh that calls gh once still works" {
+  local nested_dir="${BATS_TEST_TMPDIR}/nested"
+  mkdir -p "$nested_dir"
+  # Like a gh extension: the real gh runs gh again before answering
+  printf '#!/usr/bin/env bash\nif [[ -z "${NESTED:-}" ]]; then NESTED=1 gh inner; fi\necho "REAL_GH_CALLED $*"\n' >"$nested_dir/gh"
+  chmod +x "$nested_dir/gh"
+  export PATH="${SHIM_DIR}:${nested_dir}:${ORIG_PATH}"
+  run perl -e 'alarm shift; setpgrp; $SIG{ALRM} = sub { kill KILL => 0 }; system @ARGV; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' 5 gh pr list
+  [[ $status -eq 0 ]]
+  [[ "$output" == *"REAL_GH_CALLED inner"* ]]
+  [[ "$output" == *"REAL_GH_CALLED pr list"* ]]
 }
