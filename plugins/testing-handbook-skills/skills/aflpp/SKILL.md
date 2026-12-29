@@ -476,7 +476,9 @@ Sanitizers are essential for finding memory corruption bugs that don't cause imm
 ./afl++ docker AFL_USE_ASAN=1 afl-clang-fast++ -DNO_MAIN=1 -O2 -fsanitize=fuzzer harness.cc main.cc -o fuzz
 ```
 
-**Note:** Memory limit (`-m`) is not supported with ASan due to 20TB virtual memory reservation.
+**Note:** Memory limit (`-m`) is not supported with ASan due to 20TB virtual memory reservation. Leave `-m` unset (the default is no limit) or pass `-m none`.
+
+If you also run libFuzzer on the same target, its `-rss_limit_mb` is a different limit (resident memory, not virtual); see the **libfuzzer** and **address-sanitizer** skills.
 
 ### UndefinedBehaviorSanitizer (UBSan)
 
