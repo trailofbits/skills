@@ -49,13 +49,35 @@ if [[ "${1:-}" == "repo" && "${2:-}" == "clone" ]]; then
   done
 fi
 
-# Find the real gh by skipping this shim's directory in PATH
+# Find the real gh by skipping this shim's directory in PATH and any other
+# gh shim (a copy of this one, or an older version without this check).
+# Shims are scripts that contain the "gh-cli shim" marker; only files that
+# start with "#!" are searched, so the real gh binary is never read.
+is_gh_shim() {
+  local head=""
+  IFS= read -r -n 2 head <"$1" 2>/dev/null || true
+  [[ "$head" == "#!" ]] && grep -qs 'gh-cli shim' "$1"
+}
+
+# Reentry guard: GH_SHIM_DEPTH counts passes through the shim in this chain
+# of calls. A real gh that runs gh again (an extension) adds one pass; a
+# wrapper on PATH that calls gh again comes back here forever, so stop it.
+depth="${GH_SHIM_DEPTH:-0}"
+[[ "$depth" =~ ^[0-9]+$ ]] || depth=0
+if (( 10#$depth >= 10 )); then
+  echo "ERROR: gh-cli shim: loop detected: gh reached the shim $((10#$depth + 1)) times in one call chain." >&2
+  echo "A gh wrapper on PATH probably calls gh again. Remove duplicate gh shims or wrappers from PATH." >&2
+  exit 1
+fi
+export GH_SHIM_DEPTH=$((10#$depth + 1))
+
 shim_dir="$(cd "$(dirname "$0")" && pwd)"
 IFS=: read -ra path_entries <<<"${PATH:-}"
 for dir in "${path_entries[@]}"; do
   resolved="$(cd "$dir" 2>/dev/null && pwd)" || continue
   [[ "$resolved" == "$shim_dir" ]] && continue
   if [[ -x "$resolved/gh" ]]; then
+    is_gh_shim "$resolved/gh" && continue
     # exec replaces the process on success. On failure, set -e would
     # exit before any error handler runs, so disable it briefly.
     set +e
