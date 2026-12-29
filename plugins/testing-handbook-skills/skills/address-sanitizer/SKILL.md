@@ -75,10 +75,12 @@ Execute the ASan-instrumented binary. When memory errors are detected, ASan will
 
 ### Step 4: Adjust Fuzzer Memory Limits
 
-ASan requires approximately 20TB of virtual memory. Disable fuzzer memory restrictions:
+ASan reserves approximately 20TB of virtual memory for its shadow and also raises the target's resident memory use. The two fuzzers limit different things, so set each one separately:
 
-- libFuzzer: `-rss_limit_mb=0`
-- AFL++: `-m none`
+- AFL++: `-m` caps virtual memory, which stops an ASan target from starting. There is no limit by default, so leave `-m` unset or pass `-m none` (see the **aflpp** skill).
+- libFuzzer: `-rss_limit_mb` caps resident memory (default 2048). The 20TB reservation does not count toward it, but ASan's overhead does. Raise it, or pass `-rss_limit_mb=0` to disable it, if you get out-of-memory reports (see the **libfuzzer** skill).
+
+When running both fuzzers on one target, check the flags of each command.
 
 ## Common Patterns
 
@@ -160,7 +162,7 @@ clang -fsanitize=address,undefined -g -o fuzz_target fuzz_target.c
 | Anti-Pattern | Problem | Correct Approach |
 |--------------|---------|------------------|
 | Using ASan in production | Can make applications less secure | Use ASan only for testing |
-| Not disabling memory limits | Fuzzer may kill process due to 20TB virtual memory | Set `-rss_limit_mb=0` or `-m none` |
+| Keeping tight memory limits | ASan's memory use can trip the fuzzer's limit | Raise `-rss_limit_mb` (libFuzzer); use `-m none` (AFL++) |
 | Ignoring leak reports | Memory leaks indicate resource management issues | Review leak reports at end of fuzzing campaign |
 
 ## Tool-Specific Guidance
@@ -253,7 +255,7 @@ hfuzz-clang -fsanitize=address -g target.c -o fuzz_target_asan
 
 | Issue | Cause | Solution |
 |-------|-------|----------|
-| Fuzzer kills process immediately | Memory limit too low for ASan's 20TB virtual memory | Use `-rss_limit_mb=0` (libFuzzer) or `-m none` (AFL++) |
+| Fuzzer kills process immediately | Memory limit too low for ASan | Use `-m none` (AFL++, virtual memory limit) or raise `-rss_limit_mb` (libFuzzer, resident memory limit) |
 | "ASan runtime not initialized" | Wrong linking order or missing runtime | Ensure `-fsanitize=address` used in both compile and link |
 | Leak reports clutter output | LeakSanitizer enabled by default | Set `ASAN_OPTIONS=detect_leaks=0` |
 | Poor performance (>4x slowdown) | Debug mode or unoptimized build | Compile with `-O2` or `-O3` alongside `-fsanitize=address` |

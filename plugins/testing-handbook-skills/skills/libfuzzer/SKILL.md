@@ -563,7 +563,8 @@ ASAN_OPTIONS=verbosity=1:abort_on_error=1 ./fuzz corpus/
 
 **Drawbacks:**
 - 2-4x slowdown
-- Requires ~20TB virtual memory (disable memory limits: `-rss_limit_mb=0`)
+- Reserves ~20TB of virtual memory. This does not count toward `-rss_limit_mb`, which limits resident memory (default 2048 MB), but ASan does raise resident memory use, so you may need a higher limit (`-rss_limit_mb=0` disables it)
+- AFL++ differs: its `-m` limits virtual memory and must be unset or `none` with ASan (see the **aflpp** skill)
 - Best supported on Linux
 
 > **See Also:** For comprehensive ASan configuration, common pitfalls, symbolization,
@@ -596,7 +597,7 @@ clang++ -fsanitize=fuzzer,memory -g -O2 harness.cc target.cc -o fuzz
 | Issue | Solution |
 |-------|----------|
 | ASan slows fuzzing too much | Use `-fsanitize-recover=address` for non-fatal errors |
-| Out of memory | Set `ASAN_OPTIONS=rss_limit_mb=0` or `-rss_limit_mb=0` |
+| Out of memory | Raise `-rss_limit_mb`, or set `-rss_limit_mb=0` to disable it |
 | Stack exhaustion | Increase stack size: `ASAN_OPTIONS=stack_size=8388608` |
 | False positives with `_FORTIFY_SOURCE` | Use `-U_FORTIFY_SOURCE` flag |
 | MSan reports in dependencies | Rebuild all dependencies with `-fsanitize=memory` |
@@ -744,7 +745,7 @@ extern "C" size_t LLVMFuzzerCustomCrossOver(const uint8_t *Data1, size_t Size1,
 |---------|-------|----------|
 | No crashes found after hours | Poor corpus, low coverage | Add seed inputs, use dictionary, check harness |
 | Very slow executions/sec (<100) | Target too complex, excessive logging | Optimize target, use `-close_fd_mask=3`, reduce logging |
-| Out of memory | ASan's 20TB virtual memory | Set `-rss_limit_mb=0` to disable RSS limit |
+| Out of memory | ASan's overhead pushes resident memory past `-rss_limit_mb` | Raise the limit, or set `-rss_limit_mb=0` to disable it |
 | Fuzzer stops after first crash | Default behavior | Use `-fork=1 -ignore_crashes=1` to continue |
 | Can't reproduce crash | Non-determinism in harness/target | Remove random number generation, global state |
 | Linking errors with `-fsanitize=fuzzer` | Missing libFuzzer runtime | Ensure using Clang, check LLVM installation |
