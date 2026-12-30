@@ -1,6 +1,6 @@
 ---
 name: trailmark-review-gate
-description: "Runs a Trailmark structural review gate over a branch, pull request, fix commit, release diff, or git ref range to detect new entrypoints, new tainted paths, removed validation or authorization calls, privilege-boundary drift, blast-radius growth, complexity growth, and newly reachable sensitive sinks. Use when reviewing a PR, branch, remediation commit, or release diff where graph-level security regressions should be checked before merge."
+description: "Runs a Trailmark structural review gate over a branch, pull request, fix commit, release diff, or git ref range to detect new entrypoints, new tainted paths, removed validation or authorization calls, privilege-boundary drift, blast-radius growth, complexity growth, and newly reachable sensitive sinks. Checks changed error handlers and build guards even when call edges stay the same. Use when reviewing a PR, branch, remediation commit, or release diff where graph-level security regressions should be checked before merge."
 allowed-tools:
   - Bash
   - Read
@@ -85,6 +85,25 @@ Normalize evidence into:
 - complexity changes
 - newly reachable sensitive sinks
 - unresolved, proxy, or dynamic edge changes
+
+Use the complete native `trailmark_diff.json` from `graph-evolution`.
+Carry the following changes into the packet even when edges are unchanged.
+
+- Check `nodes.modified[].changes` for `error_evidence` and `exception_events`.
+  Compare propagation, handlers, suppression, discards and execution context.
+  Check `failure_diff_available` in `review.json` before concluding that
+  failure evidence stayed the same.
+- Check `call_sites` for execution and binding changes. Compare build
+  conditions on declarations and `relationship_guards` separately from
+  destination confidence.
+- When the consequence depends on a caller, use the bounded `error_trace`
+  comparison in `graph-evolution` from the failure origin on each side.
+  Verify moved origins against the source and record the exact ID pair.
+  Cite observed path outcomes and preserve gaps, missing records and truncation.
+
+Give reviewers a specific source location and a question to check. A changed
+handler or guard alone does not trigger `FAIL`. Apply the existing rules.
+If missing evidence prevents a decision, emit `UNKNOWN` and say what is missing.
 
 ### Step 4: Apply Gate Rules
 

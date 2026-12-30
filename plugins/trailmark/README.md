@@ -20,6 +20,14 @@ The runtime requirements allow newer 0.x releases and 1.0. The helpers check
 the capabilities they use. Tests exercise published releases through 0.10.0
 and simulate future version strings against the current graph format.
 
+### Changes in 0.14.0
+
+The graph skills accept newer Trailmark versions and check the APIs each
+workflow needs. `graph-evolution` now saves the native diff, reports changes
+to failure handling and build conditions, and compares caller traces for
+selected origins. Use `--trace-pair` for a verified move. The review gate
+flags missing evidence when it prevents a decision.
+
 ## Prerequisites
 
 [Trailmark](https://pypi.org/project/trailmark/) ([source](https://github.com/trailofbits/trailmark)) must be installed:
@@ -39,7 +47,7 @@ uv tool install trailmark
 | `crypto-protocol-diagram` | Extract protocol message flow from source code or specs (RFC, ProVerif, Tamarin) into sequence diagrams |
 | `genotoxic` | Triage mutation testing results using graph analysis — classify survived mutants as false positives, missing tests, or fuzzing targets |
 | `vector-forge` | Mutation-driven test vector generation — find coverage gaps via mutation testing, then generate Wycheproof-style vectors that close them |
-| `graph-evolution` | Compare code graphs at two snapshots to surface security-relevant structural changes text diffs miss |
+| `graph-evolution` | Compare native graph evidence across two revisions, including failure handling, caller traces and build guards |
 | `trailmark-review-gate` | Apply PASS/WARN/FAIL/UNKNOWN structural gate rules to branch, PR, fix, or release diffs |
 | `mermaid-to-proverif` | Convert Mermaid sequence diagrams into ProVerif formal verification models |
 | `audit-augmentation` | Project SARIF, weAudit, and v0.4 binary-analysis graph findings onto code graphs as annotations and subgraphs |

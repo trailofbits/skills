@@ -50,6 +50,23 @@ downgrade a working installation merely to match an old example.
   execution path. Graph reachability does not prove attacker control or a taint
   flow.
 
+## Compare Native Evidence
+
+Build both source trees in one process with `scripts/compare_evidence.py`.
+A checkout and a published package can share a version string while exposing
+different capabilities. Check native failure diffs and `error_trace`
+independently. If the diff has no `error_evidence` changes, the helper
+compares two temporary Python sources that differ by one `await`. It parses
+the sources without executing them. In `review.json`, `failure_diff_available`
+is `true` when the runtime reports the change, `false` when a successful
+probe yields no such evidence and `null` when the probe fails. This tests
+runtime support only. Check coverage for the actual language and sources.
+
+Preserve `exception_events` even on runtimes that lack `error_evidence`.
+Older runtimes may omit `call_sites` or
+`relationship_guards`. An absent field leaves that comparison unknown.
+Lightweight graph exports support supplemental subgraph comparisons.
+
 ## Features Added After 0.5
 
 | Minimum | Useful capabilities | When to use them |

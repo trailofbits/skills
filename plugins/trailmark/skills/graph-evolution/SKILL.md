@@ -3,9 +3,9 @@ name: graph-evolution
 description: >
   Compares Trailmark code graphs at two source code snapshots (git commits,
   tags, or directories) to surface security-relevant structural changes.
-  Detects new attack paths, complexity shifts, blast radius growth, taint
-  propagation changes, and privilege boundary modifications that text diffs
-  miss. Use when comparing code between commits or tags, analyzing structural
+  Reviews failure propagation, error handlers, conditional compilation,
+  caller paths, complexity, blast radius, taint and privilege boundaries.
+  Use when comparing code between commits or tags, analyzing structural
   evolution, detecting attack surface growth, reviewing what changed between
   audit snapshots, or finding security-relevant changes that text diffs miss.
 ---
@@ -19,11 +19,6 @@ exports with different recorded versions. If a legacy export lacks a version,
 the helper warns. Confirm its provenance or regenerate the pair before reporting
 changes.
 
-Builds Trailmark code graphs at two source snapshots and computes a
-structural diff. Surfaces security-relevant changes that text-level
-diffs miss: new attack paths, complexity shifts, blast radius growth,
-taint propagation changes, and privilege boundary modifications.
-
 ## When to Use
 
 - Comparing two git refs to understand what structurally changed
@@ -31,6 +26,7 @@ taint propagation changes, and privilege boundary modifications.
 - Detecting new attack paths created by code changes
 - Finding functions whose blast radius or complexity grew silently
 - Identifying taint propagation changes across refactors
+- Checking how a changed handler, discarded error or build guard affects a caller
 - Pre-release structural comparison (tag-to-tag or branch-to-branch)
 
 ## When NOT to Use
@@ -56,8 +52,8 @@ taint propagation changes, and privilege boundary modifications.
 
 ## Prerequisites
 
-Choose one installation for both the Python exports and the CLI diff. For
-a standard uv tool installation on macOS or Linux, use the following commands.
+Choose one installation for the comparison. For a standard uv tool
+installation on macOS or Linux, use the following commands.
 If Trailmark is missing, install it with `uv tool install trailmark` first.
 
 ```bash
@@ -66,51 +62,22 @@ TRAILMARK_BIN="$(uv tool dir)/trailmark/bin"
 ```
 
 For a project environment, set `TRAILMARK_BIN` to its executable directory.
-Run the Phase 2 snippet with `"$TRAILMARK_BIN/python" -`. Confirm that the
-version recorded in both graphs matches the CLI. Resolve installation errors
-before proceeding.
+Confirm that the version recorded in both graphs matches the CLI.
 
----
+## Where to Start
 
-## Quick Start
-
-```bash
-# Compare two git refs (e.g., tags, branches, commits)
-# 1. Build graphs at each snapshot
-# 2. Run pre-analysis on both
-# 3. Compute structural diff
-# 4. Generate report
-
-# Step-by-step: see Workflow below
-```
-
----
-
-## Decision Tree
-
-```
-├─ Need to understand what each metric means?
-│  └─ Read: references/evolution-metrics.md
-│
-├─ Need the report output format?
-│  └─ Read: references/report-format.md
-│
-├─ Already have two graph JSON exports?
-│  └─ Jump to Phase 3 (run native diff + graph_diff.py)
-│
-└─ Starting from two git refs?
-   └─ Start at Phase 1
-```
-
----
+- For two Git refs, start at Phase 1.
+- For two directories, start at Phase 2.
+- For lightweight exports, recover the sources if possible. Phase 3 explains
+  which comparisons the exports support.
 
 ## Workflow
 
 ```
 Graph Evolution Progress:
 - [ ] Phase 1: Create snapshots (git worktrees)
-- [ ] Phase 2: Build graphs + pre-analysis on both snapshots
-- [ ] Phase 3: Compute structural diff
+- [ ] Phase 2: Build, analyze and compare both graphs
+- [ ] Phase 3: Inspect evidence and trace selected failures
 - [ ] Phase 4: Interpret diff and generate report
 - [ ] Phase 5: Clean up worktrees
 ```
@@ -126,108 +93,86 @@ BEFORE_DIR=$(mktemp -d)
 AFTER_DIR=$(mktemp -d)
 
 # Create worktrees (run from repo root)
-git worktree add "$BEFORE_DIR" {before_ref}
-git worktree add "$AFTER_DIR" {after_ref}
+git worktree add --detach "$BEFORE_DIR" "{before_ref}"
+git worktree add --detach "$AFTER_DIR" "{after_ref}"
 ```
 
 If comparing two directories instead of git refs, skip this phase and
 use the directory paths directly in Phase 2.
 
-### Phase 2: Build Graphs and Run Pre-Analysis
+### Phase 2: Build and Compare Both Graphs
 
-Build Trailmark graphs for both snapshots and run pre-analysis on each.
-Pre-analysis computes blast radius, taint propagation, privilege
-boundaries, and entrypoint enumeration.
-
-```python
-import json
-from importlib.metadata import version
-from trailmark.query.api import QueryEngine
-
-def build_and_export(target_dir, output_path, language="auto"):
-    """Build graph, run pre-analysis, export JSON."""
-    engine = QueryEngine.from_directory(target_dir, language=language)
-    engine.preanalysis()
-    graph = json.loads(engine.to_json())
-    graph["trailmark_version"] = version("trailmark")
-    with open(output_path, "w", encoding="utf-8") as output:
-        json.dump(graph, output)
-    return engine.summary()
-
-import tempfile, os
-work_dir = tempfile.mkdtemp(prefix="trailmark_evolution_")
-before_json = os.path.join(work_dir, "before_graph.json")
-after_json = os.path.join(work_dir, "after_graph.json")
-
-before_summary = build_and_export(
-    "{before_dir}", before_json
-)
-after_summary = build_and_export(
-    "{after_dir}", after_json
-)
-```
-
-Verify both graphs built successfully by checking the summary output.
-If either fails, rerun with an explicit language or comma-separated list
-instead of `auto`.
-
-### Phase 3: Compute Structural Diff
-
-Run **both**:
-
-1. Trailmark's native structural diff for nodes, edges, and entrypoints
-2. The plugin's `graph_diff.py` helper for subgraph membership changes
-
-Use the same `work_dir` and language selection as Phase 2. The CLI defaults
-to Python even when the graph builder used automatic detection.
+Use the directories from Phase 1 or set `BEFORE_DIR` and `AFTER_DIR` to the
+two source trees. Keep the output outside both trees.
 
 ```bash
-"$TRAILMARK_BIN/trailmark" diff --json --language auto "{before_dir}" "{after_dir}" \
-    > "{work_dir}/trailmark_diff.json"
-
-uv run {baseDir}/scripts/graph_diff.py \
-    --before "{before_json}" \
-    --after "{after_json}" > "{work_dir}/subgraph_diff.json"
+WORK_DIR=$(mktemp -d)
+"$TRAILMARK_BIN/python" "{baseDir}/../../scripts/compare_evidence.py" \
+    "$BEFORE_DIR" "$AFTER_DIR" --language auto --out "$WORK_DIR"
 ```
 
-If Phase 2 needed an explicit language or a comma-separated list instead of
-`auto`, use that same value here.
+The helper runs pre-analysis on both graphs. It saves the native
+`after.diff_against(before)` result in `trailmark_diff.json`, a review index
+and coverage inventories in `review.json`, and two versioned graph exports.
+Use the native result for all evidence, including unfamiliar fields.
 
-If either diff command fails or writes an empty JSON file, stop and report the
-error instead of continuing to Phase 4.
+Check the summaries, source selection, parse diagnostics, expected declarations
+and unresolved calls on both sides. If auto detection missed a language,
+rebuild both with the same explicit language or comma-separated list. Stop
+and report failed builds or missing inputs. An inspected file can legitimately
+contain zero declarations.
 
-Check the summary and source coverage for each side before interpreting an
-empty diff. If either side inspected zero files or missed expected languages,
-rebuild both with the same explicit language list. Zero declarations alone
-can be valid for an inspected file.
+### Phase 3: Inspect Evidence and Explain Changes
 
-Inspect all sections of the native diff. Recent releases include
-`source_coverage`, `annotations`, `call_sites`, `parse_diagnostics`,
-`entrypoint_evidence`, and `subgraphs`. These can change even when nodes,
-edges, and entrypoints stay the same. Preserve unfamiliar fields.
+Compare nodes, edges, entrypoints, annotations and subgraphs. Inspect the
+following even when the call graph looks identical.
 
-The core diff fields are listed below.
+| Native field | Review question |
+|---|---|
+| `nodes.modified[].changes.error_evidence` | Did propagation, result checks, discards, handler exits or execution context change? |
+| `nodes.modified[].changes.exception_events` | Which exception or handler changed? |
+| `call_sites` | Did the call move into a different execution context or gain a conditional guard in its binding attributes? |
+| `relationship_guards` | Which non-call relationship changed its build conditions? Compare endpoint IDs, kind and occurrence. |
 
-| Key | Contents |
-|-----|----------|
-| `summary_delta` | Changes in node/edge/entrypoint counts |
-| `nodes.added` | New functions, classes, methods |
-| `nodes.removed` | Deleted functions, classes, methods |
-| `nodes.modified` | Functions with changed CC, params, line span |
-| `edges.added` | New call/inheritance/import relationships |
-| `edges.removed` | Deleted relationships |
-| `entrypoints` | Added, removed, and modified entrypoints |
+Use `review.json` to find changed owners, then read the before and after
+records. The call-site and relationship counts include both removals and
+additions. Replacing one guard can contribute two records. A missing section,
+a null evidence record and a recorded empty list carry different information.
+Check `failure_diff_available` before interpreting an empty `failure_changes`.
+Only `true` confirms the runtime can compare failure evidence. A caller trace
+can still be available on an older runtime. Report gaps and limitations.
+Binding confidence describes the destination. Guards describe when the
+source occurrence exists. Neither establishes the active build configuration.
 
-The subgraph diff contains:
+When a change can affect callers, identify the **origin** of the failure.
+For example, moving `target()` outside a handler changes `app:caller` while
+`app:target` still raises the exception. Repeat Phase 2 with
+`--trace app:target`. Use one flag per selected origin. The helper requires
+an exact node ID on each side and rejects a match by name or suffix alone.
+If the origin moved, verify both declarations in the source and pass
+`--trace-pair app:target moved:target` for that origin. The helper records
+the mapping in `trace_pairs` and indexes the traces by the original ID.
 
-| Key | Contents |
-|-----|----------|
-| `subgraphs` | Per-subgraph membership changes (tainted, high_blast_radius, etc.) |
+Compare the two `error_trace` results in `review.json` at depth 8 and up to
+100 paths per origin. In this example a path may change from `returned` to
+`graph_boundary`. Report the observed outcomes, gaps, candidates and
+truncation. A boundary leaves behavior beyond the graph unknown. Do not
+infer a changed outcome from a line shift.
+
+For a supplemental subgraph membership report, use the exports from Phase 2.
+
+```bash
+uv run "{baseDir}/scripts/graph_diff.py" \
+    --before "$WORK_DIR/before_graph.json" \
+    --after "$WORK_DIR/after_graph.json" > "$WORK_DIR/subgraph_diff.json"
+```
+
+If only lightweight exports are available, label the comparison partial.
+They cannot reconstruct the full native evidence or caller traces.
 
 ### Phase 4: Interpret Diff and Generate Report
 
-Read **both** diff JSON files and generate a security-focused markdown
-report.
+Use the native evidence and any supplemental subgraph changes to write the report.
 See [references/report-format.md](references/report-format.md) for
 the full template.
 
@@ -265,11 +210,11 @@ For detailed metric definitions, see
 
 ### Phase 5: Clean Up
 
-Remove git worktrees after the report is written:
+Remove only worktrees created in Phase 1 after writing the report.
 
 ```bash
-git worktree remove "{before_dir}"
-git worktree remove "{after_dir}"
+git worktree remove "$BEFORE_DIR"
+git worktree remove "$AFTER_DIR"
 ```
 
 ---
@@ -285,14 +230,11 @@ Always specify `--language`. The default is `python`. Use `auto` to merge
 supported languages or an explicit list such as `python,rust` to keep the
 scope fixed. Confirm coverage on both sides before interpreting an empty diff.
 
-Use `trailmark diff` for:
-- Node/edge changes
-- Added/removed/modified entrypoints
-- Human-readable structural diff reports
+The CLI can also show the native comparison. Review node, edge and entrypoint
+changes alongside error, call-site and conditional evidence where available.
 
-Use `graph_diff.py` for:
-- Subgraph membership changes derived from `engine.preanalysis()`
-- `tainted`, `high_blast_radius`, `privilege_boundary`, and related sets
+Use `graph_diff.py` to inspect changes in pre-analysis subgraphs such as
+`tainted`, `high_blast_radius` and `privilege_boundary`.
 
 | Argument | Default | Description |
 |----------|---------|-------------|
@@ -311,9 +253,8 @@ Before delivering the report:
 
 - [ ] Both graphs built successfully (check summaries)
 - [ ] Pre-analysis ran on both snapshots
-- [ ] Native Trailmark diff computed (`trailmark_diff.json`); if it is empty,
-      both snapshots' Phase 2 node counts were non-zero, so empty means stable
-- [ ] Subgraph diff computed and non-empty (`subgraph_diff.json`)
+- [ ] Native diff reviewed, including call sites, failures, guards and coverage gaps
+- [ ] Trace outcomes and limitations recorded for affected callers
 - [ ] All subgraph changes interpreted (tainted, blast radius, etc.)
 - [ ] Critical findings include evidence (node IDs, edge diffs)
 - [ ] Severity levels assigned to all findings

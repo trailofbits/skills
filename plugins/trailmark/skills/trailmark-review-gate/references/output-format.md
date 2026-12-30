@@ -26,6 +26,11 @@ Confidence: High | Medium | Low
 
 ## Blast Radius And Complexity Changes
 
+## Failure and Guard Review
+
+| Changed owner or relationship | Before | After | Trace outcome or build condition | Manual check |
+|---|---|---|---|---|
+
 ## Limitations
 
 ## Recommended Reviewer Actions
