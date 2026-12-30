@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["trailmark>=0.5,<0.6"]
+# dependencies = ["trailmark>=0.5"]
 # ///
 """Build the Graph Evidence block for one or more findings from a single Trailmark graph.
 
@@ -28,7 +28,12 @@ import io
 import json
 import re
 import sys
+from importlib.metadata import version
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+
+from trailmark_evidence import collect_evidence, inline_evidence
 
 SUBGRAPHS = ("tainted", "entrypoint_reachable", "privilege_boundary", "high_blast_radius")
 CALLABLE = {"function", "method", "procedure"}
@@ -137,7 +142,6 @@ def parse_findings(args: argparse.Namespace, target: Path) -> list[tuple[str, st
 
 
 def build(args: argparse.Namespace) -> dict:
-    import trailmark
     from trailmark.query.api import QueryEngine
 
     target = Path(args.target).resolve()
@@ -155,7 +159,11 @@ def build(args: argparse.Namespace) -> dict:
         name: {node_id(n) for n in engine.subgraph(name)} for name in SUBGRAPHS if name in available
     }
     trust = {s["node_id"]: s.get("trust_level", "unknown") for s in (engine.attack_surface() or [])}
-    parser_errors = graph.get("summary", {}).get("errors") if isinstance(graph, dict) else None
+    summary = graph.get("summary", {})
+    parser_errors = summary.get("errors")
+    evidence = collect_evidence(engine)
+    if parser_errors is None and evidence["parse_diagnostics"] is None:
+        evidence["limitations"].append("This Trailmark runtime provided no parser diagnostics.")
 
     findings = []
     for raw, file, start, end in parsed:
@@ -200,24 +208,22 @@ def build(args: argparse.Namespace) -> dict:
         )
         findings.append(record)
     return {
-        "trailmark_version": getattr(trailmark, "__version__", "unknown"),
+        "trailmark_version": version("trailmark"),
         "target": str(target),
         "language": args.language,
+        "findings": findings,
         "graph": {
             "nodes": len(nodes),
             "entrypoints": sorted(trust),
+            "source_file_counts": summary.get("source_file_counts"),
             "parser_errors": parser_errors,
-            "parser_diagnostics_available": parser_errors is not None,
+            "parser_diagnostics_available": (
+                parser_errors is not None or evidence["parse_diagnostics"] is not None
+            ),
             "diagnostics": diagnostics.getvalue().splitlines(),
-            "limitations": [
-                "Parser error counts are not provided by this Trailmark export; "
-                "an empty diagnostics list is not proof of a complete parse."
-            ]
-            if parser_errors is None
-            else [],
             "signals_available": {name: name in available for name in SUBGRAPHS},
+            **evidence,
         },
-        "findings": findings,
     }
 
 
@@ -232,20 +238,22 @@ def main() -> int:
         default="auto",
         help="relative anchor basis; auto rejects ambiguous existing paths",
     )
-    ap.add_argument("--out", type=Path, help="also write the JSON here")
+    ap.add_argument("--out", type=Path, help="write full evidence here and print delivery counts")
     args = ap.parse_args()
     if not Path(args.target).is_dir():
         print(f"error: target is not a directory: {args.target}", file=sys.stderr)
         return 2
     try:
         packet = build(args)
+        if not args.out:
+            packet["graph"] = inline_evidence(packet["graph"])
+        text = json.dumps(packet, indent=1)
     except UsageError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     except Exception as e:  # graph build or query failure: report, do not guess
         print(f"error: trailmark failed: {type(e).__name__}: {e}", file=sys.stderr)
         return 2
-    text = json.dumps(packet, indent=1)
     try:
         if args.out:
             args.out.write_text(text + "\n")

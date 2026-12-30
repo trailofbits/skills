@@ -11,11 +11,13 @@ description: >
 
 # Diagramming Code
 
+Use the [shared compatibility guide](../../references/compatibility.md) for
+runtime selection and parser upgrades.
+
 Generates Mermaid diagrams from Trailmark's code graph. A pre-made script
 handles Mermaid syntax generation; Claude selects the diagram type and
-parameters. Trailmark 0.4.0 includes a native `trailmark diagram` command; use
-it only after a version/command check, otherwise use this skill's bundled
-script.
+parameters. Trailmark 0.4+ includes the native `trailmark diagram` command.
+The bundled wrapper runs the same implementation in a separate `uv` environment.
 
 ## When to Use
 
@@ -47,15 +49,16 @@ report the error to the user.
 
 ## Version Gate
 
-Check whether native v0.4 diagram support exists:
+Check whether your chosen launcher supplies the diagram command.
 
 ```bash
-trailmark diagram --help 2>/dev/null || uv run trailmark diagram --help 2>/dev/null
+uv run trailmark diagram --help
 ```
 
-If this succeeds, you may use `trailmark diagram`. If it fails, use
-`uv run {baseDir}/scripts/diagram.py`, which keeps the older skill workflow
-intact. Do not assume the native CLI exists on Trailmark 0.2.x.
+If this succeeds, use `uv run trailmark diagram`. Otherwise run the bundled
+[diagram wrapper](scripts/diagram.py) through `uv run --no-project`. Its
+dependency declaration lets uv select a compatible package independently of
+the CLI on PATH.
 
 ---
 

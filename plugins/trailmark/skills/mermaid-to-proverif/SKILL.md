@@ -5,6 +5,10 @@ description: "Translates Mermaid sequenceDiagrams describing cryptographic proto
 
 # Mermaid to ProVerif
 
+When using Trailmark for supplemental source structure, follow the
+[shared compatibility guide](../../references/compatibility.md). Diagram-to-model
+conversion itself does not require Trailmark.
+
 Reads a Mermaid `sequenceDiagram` describing a cryptographic protocol and
 produces a ProVerif model (`.pv` file) that can be passed directly to the
 ProVerif verifier.

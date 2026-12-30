@@ -42,6 +42,15 @@ Example: `GRAPH_EVOLUTION_myapp_v1.2.0_v1.3.0.md`
 | Call edges | N | N | +/-N |
 | Entrypoints | N | N | +/-N |
 
+## Failure and Build Conditions
+
+| Owner or relationship | Before | After | Affected caller or configuration | Evidence limits |
+|---|---|---|---|---|
+| {node ID or endpoints and occurrence} | {record or unknown} | {record or unknown} | {trace origin and outcome or guard} | {missing features, gaps, truncation} |
+
+Report binding confidence separately from build conditions. Cite source
+locations for review and explain how you matched declarations that moved.
+
 ## Critical Structural Changes
 
 Changes with direct security implications. Each finding includes

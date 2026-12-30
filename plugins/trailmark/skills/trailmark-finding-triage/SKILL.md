@@ -11,6 +11,11 @@ allowed-tools:
 
 # Trailmark Finding Triage
 
+Use the [shared compatibility guide](../../references/compatibility.md) before
+building evidence. Rebind findings to the current graph after parser upgrades.
+The packet retains source counts, parse diagnostics, call-resolution gaps, and
+entrypoint evidence when the selected runtime provides them.
+
 Build a concise graph evidence packet for one candidate finding. This skill
 answers whether the affected code is reachable, what graph evidence supports
 or weakens the claim, and what manual review is still required before calling
@@ -89,11 +94,16 @@ uv run --no-project "{baseDir}/scripts/evidence_packet.py" --target <dir> --find
 ```
 
 With `--out`, the complete packet stays on disk and stdout contains only delivery
-counts. Read relevant finding records from that file. Without `--out`, stdout is
-the full packet. Relative anchors may be target- or working-directory-relative;
-ambiguous existing paths are rejected. Choose `--path-base target` or `cwd`, or
-use an absolute path. Lines must be positive and ordered; column syntax is not
-supported. Containers cover module/class/contract declarations when no callable
+counts. Read relevant finding records from that file. Without `--out`, stdout
+includes all findings and up to ten records per graph inventory. Compare each
+sample with `graph.evidence_totals` and check `source_status_counts` for skipped
+files. A null field means the runtime could not supply that evidence. An empty
+diagnostics list alone cannot establish full coverage.
+
+Relative anchors may be target- or working-directory-relative. Choose
+`--path-base target` or `cwd` for ambiguous paths, or use an absolute path.
+Lines must be positive and ordered. Omit column numbers.
+Containers cover module/class/contract declarations when no callable
 overlaps. Inspect `binding` (exact, nested or ambiguous), `binding_kind`, all
 matches, unavailable signals and parser diagnostic limitations before judging the
 result. A zero-node graph is a failure.

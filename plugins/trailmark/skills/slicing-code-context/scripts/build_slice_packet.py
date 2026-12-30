@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["trailmark>=0.5,<0.6"]
+# dependencies = ["packaging", "trailmark>=0.5"]
 # ///
 """Build a bounded, graph-informed source packet with Trailmark."""
 
@@ -16,6 +16,8 @@ from dataclasses import dataclass, field
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
+
+from packaging.version import InvalidVersion, Version
 
 SCHEMA_VERSION = "1.0"
 ESTIMATOR = "ceil(rendered UTF-8 bytes / 3)"
@@ -109,7 +111,10 @@ class GraphView:
         nodes: dict[str, dict[str, Any]],
         edges: list[dict[str, Any]],
         entrypoints: Iterable[str] = (),
+        *,
+        trailmark_version: str | None = None,
     ) -> None:
+        self.trailmark_version = trailmark_version
         self.nodes = nodes
         self.edges = sorted(
             edges,
@@ -621,6 +626,7 @@ def packet_dict(
         "notice": UNTRUSTED_NOTICE,
         "selection": {
             "target_dir": ".",
+            "trailmark_version": graph.trailmark_version,
             "language": language,
             "detected_languages": detected_languages,
             "mode": mode,
@@ -650,6 +656,7 @@ def render_markdown(packet: dict[str, Any]) -> str:
         "# Trailmark Slice Packet",
         "",
         f"- Schema: `{packet['schema_version']}`",
+        f"- Trailmark: `{selection['trailmark_version'] or 'unknown'}`",
         f"- Target: `{selection['target_dir']}`",
         f"- Mode: `{selection['mode']}` (depth {selection['depth']})",
         f"- Anchors: `{', '.join(selection['anchors'])}`",
@@ -863,13 +870,45 @@ def build_bounded_packet(
     return packet, text
 
 
+def validate_graph_export(data: Any, installed: str) -> None:
+    """Accept additive fields and legacy exports that predate schema numbering."""
+    if not (
+        isinstance(data, dict)
+        and data.get("schema_version", 1) == 1
+        and isinstance(data.get("nodes"), dict)
+        and isinstance(data.get("edges"), list)
+    ):
+        raise SlicePacketError(
+            "unsupported_trailmark",
+            f"Trailmark {installed} returned an unsupported graph JSON schema",
+        )
+    for node_id, node in data["nodes"].items():
+        if not isinstance(node, dict) or not isinstance(node.get("kind"), str):
+            raise SlicePacketError("unsupported_trailmark", f"Invalid node {node_id!r}")
+        location = node.get("location")
+        if node.get("origin", "source") == "source" and not (
+            isinstance(location, dict)
+            and isinstance(location.get("file_path"), str)
+            and isinstance(location.get("start_line"), int)
+            and isinstance(location.get("end_line"), int)
+        ):
+            raise SlicePacketError(
+                "unsupported_trailmark", f"Invalid source location for node {node_id!r}"
+            )
+    for index, edge in enumerate(data["edges"]):
+        if not isinstance(edge, dict) or not all(
+            isinstance(edge.get(key), str) for key in ("source", "target", "kind", "confidence")
+        ):
+            raise SlicePacketError("unsupported_trailmark", f"Invalid graph edge at index {index}")
+
+
 def load_trailmark_graph(
     root: Path,
     language: str,
     *,
     run_preanalysis: bool = False,
 ) -> tuple[GraphView, list[str]]:
-    """Build a live Trailmark 0.5.x graph, importing the dependency lazily."""
+    """Build a compatible live Trailmark graph, importing the dependency lazily."""
     try:
         installed = version("trailmark")
     except PackageNotFoundError as exc:
@@ -878,16 +917,16 @@ def load_trailmark_graph(
             "Trailmark is not installed; run this PEP 723 script with uv",
         ) from exc
     try:
-        major_minor = tuple(int(part) for part in installed.split(".")[:2])
-    except ValueError as exc:
+        release = Version(installed)
+    except InvalidVersion as exc:
         raise SlicePacketError(
             "unsupported_trailmark",
             f"Cannot parse installed Trailmark version {installed!r}",
         ) from exc
-    if major_minor != (0, 5):
+    if release < Version("0.5"):
         raise SlicePacketError(
             "unsupported_trailmark",
-            f"Trailmark 0.5.x is required; found {installed}",
+            f"Trailmark 0.5 or newer is required; found {installed}",
         )
 
     try:
@@ -895,6 +934,16 @@ def load_trailmark_graph(
         from trailmark.query.api import QueryEngine
     except ImportError as exc:  # pragma: no cover - protected by the metadata dependency
         raise SlicePacketError("trailmark_unavailable", str(exc)) from exc
+
+    required = ["from_directory", "to_json", "attack_surface"]
+    if run_preanalysis:
+        required.append("preanalysis")
+    missing = [name for name in required if not callable(getattr(QueryEngine, name, None))]
+    if missing:
+        raise SlicePacketError(
+            "unsupported_trailmark",
+            f"Trailmark {installed} lacks required APIs: {', '.join(missing)}",
+        )
 
     try:
         detected_languages = list(detect_languages(str(root)))
@@ -907,6 +956,7 @@ def load_trailmark_graph(
         if run_preanalysis:
             engine.preanalysis()
         graph_data = json.loads(engine.to_json())
+        validate_graph_export(graph_data, installed)
         entrypoints = [item["node_id"] for item in engine.attack_surface()]
     except SlicePacketError:
         raise
@@ -915,7 +965,10 @@ def load_trailmark_graph(
             "trailmark_analysis_failed",
             f"Trailmark analysis failed: {exc}",
         ) from exc
-    return GraphView(graph_data["nodes"], graph_data["edges"], entrypoints), detected_languages
+    graph = GraphView(
+        graph_data["nodes"], graph_data["edges"], entrypoints, trailmark_version=installed
+    )
+    return graph, detected_languages
 
 
 def construct_packet(

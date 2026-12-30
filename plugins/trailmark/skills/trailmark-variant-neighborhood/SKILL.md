@@ -11,6 +11,9 @@ allowed-tools:
 
 # Trailmark Variant Neighborhood
 
+Use the [shared compatibility guide](../../references/compatibility.md) and
+rebind seed locations after upgrading the parser.
+
 Expand one seed issue into graph-derived variant candidates. This skill
 generates review targets, not confirmed findings.
 

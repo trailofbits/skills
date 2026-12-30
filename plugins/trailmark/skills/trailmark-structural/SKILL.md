@@ -1,17 +1,17 @@
 ---
 name: trailmark-structural
-description: "Runs full Trailmark structural analysis by building a graph, running `preanalysis()`, and reporting hotspots, taint, blast radius, privilege boundaries, attack surface, and version-gated Trailmark 0.4+/0.5+ data such as proxy counts, subgraph edges, type/reference summaries, and entrypoint attributes. Use when vivisect needs detailed structural data for a target. Triggers: structural analysis, blast radius, taint analysis, complexity hotspots, proxy nodes, type references."
+description: "Runs full Trailmark structural analysis by building a graph, running `preanalysis()`, and reporting hotspots, taint, blast radius, privilege boundaries, attack surface, proxy counts, type/reference summaries, entrypoint evidence, and source-coverage diagnostics when available. Use when vivisect needs detailed structural data for a target. Triggers: structural analysis, blast radius, taint analysis, complexity hotspots, proxy nodes, type references."
 allowed-tools: Bash Read Grep Glob
 ---
 
 # Trailmark Structural Analysis
 
+Use the [shared compatibility guide](../../references/compatibility.md) for
+runtime selection, current APIs, and upgrade-sensitive node identities.
+
 Builds a Trailmark graph and runs `engine.preanalysis()` to compute all
-four pre-analysis passes. The core workflow is v0.2-safe; v0.4-only details
-are included only after checking method availability, and newer builds
-enrich the same output (0.5.0+ adds an `attributes` key to attack-surface
-entries and `proxy.external:*` nodes from `.trailmark/links.toml`) without
-any workflow change.
+four pre-analysis passes. Optional methods enrich the same output on newer
+releases; missing methods are reported as unavailable, not as empty evidence.
 
 ## When to Use
 
@@ -43,113 +43,31 @@ The target directory is passed via the `args` parameter.
 
 ## Execution
 
-**Step 1: Check that trailmark is available.**
+Select a Python interpreter that already imports Trailmark. For a standard
+`uv tool install trailmark` installation on macOS or Linux, set
+`TRAILMARK_PYTHON="$(uv tool dir)/trailmark/bin/python"`. For a project
+environment, use the absolute path to its Python executable. If neither is
+available, report the missing runtime and stop. Leave installation to the user.
+
+Set `STRUCTURAL_SCRIPT` to the absolute path of the bundled
+[structural report helper](../../scripts/structural.py). Run it with the selected
+interpreter. It detects languages and builds the graph in the same process.
 
 ```bash
-trailmark analyze --help 2>/dev/null || \
-  uv run trailmark analyze --help 2>/dev/null
+"$TRAILMARK_PYTHON" "$STRUCTURAL_SCRIPT" "{args}"
 ```
 
-If neither command works, report "trailmark is not installed"
-and return. Do NOT run `pip install`, `uv pip install`,
-`git clone`, or any install command. The user must install
-trailmark themselves.
-
-Optionally record the version:
-
-```bash
-trailmark --version 2>/dev/null || uv run trailmark --version 2>/dev/null || true
-```
-
-Do not fail if this command is missing; use API feature probes below.
-
-**Step 2: Detect languages with Trailmark's parse API.**
-
-```bash
-python3 - "{args}" <<'PY'
-import json
-import sys
-
-try:
-    from trailmark.parse import detect_languages  # canonical location since 0.3.x
-except ModuleNotFoundError:
-    # v0.2.x predates trailmark.parse; the same function lives in query.api
-    from trailmark.query.api import detect_languages
-
-print(json.dumps(detect_languages(sys.argv[1])))
-PY
-```
-
-If the import fails, rerun the same snippet with `uv run --with trailmark python - "{args}"`.
-If the result is `[]`, report "Trailmark found no supported languages under
-target" and return.
-
-**Step 3: Run the full structural analysis via `QueryEngine`.**
-
-Run this snippet with `python3`. If the import fails, rerun the same snippet
-under `uv run --with trailmark python - "{args}"`.
-
-```bash
-python3 - "{args}" <<'PY'
-import json
-import sys
-
-try:
-    from trailmark.parse import detect_languages  # canonical location since 0.3.x
-except ModuleNotFoundError:
-    # v0.2.x predates trailmark.parse; the same function lives in query.api
-    from trailmark.query.api import detect_languages
-
-from trailmark.query.api import QueryEngine
-
-target = sys.argv[1]
-languages = detect_languages(target)
-engine = QueryEngine.from_directory(target, language="auto")
-preanalysis = engine.preanalysis()
-
-def summarize_subgraph(name: str, limit: int = 25) -> dict[str, object]:
-    nodes = engine.subgraph(name)
-    summary = {
-        "count": len(nodes),
-        "sample_ids": [node["id"] for node in nodes[:limit]],
-    }
-    if hasattr(engine, "subgraph_edges"):
-        summary["edge_count"] = len(engine.subgraph_edges(name))
-    return summary
-
-graph = json.loads(engine.to_json())
-nodes = graph.get("nodes", {})
-proxy_nodes = [
-    node_id for node_id, node in nodes.items()
-    if node.get("kind") == "proxy" or node.get("origin") == "proxy"
-]
-
-payload = {
-    "languages": languages,
-    "summary": engine.summary(),
-    "preanalysis": preanalysis,
-    "attack_surface": engine.attack_surface()[:25],
-    "hotspots": engine.complexity_hotspots(10)[:25],
-    "proxy_nodes": proxy_nodes[:25],
-    "subgraphs": {
-        name: summarize_subgraph(name)
-        for name in engine.subgraph_names()
-    },
-}
-
-if hasattr(engine, "type_references"):
-    payload["type_reference_samples"] = {
-        node_id: engine.type_references(node_id)[:10]
-        for node_id in list(nodes)[:25]
-    }
-
-print(json.dumps(payload, indent=2))
-PY
-```
-
-**Step 4: Verify the output.**
+To save complete source, diagnostic, call-resolution and entrypoint inventories,
+add `--out <report.json>` with a path outside the target tree. The console shows
+up to ten records from each inventory. The existing hotspot, proxy, attack
+surface and subgraph samples stay bounded in both outputs. Use
+`evidence_totals` to distinguish samples from complete lists and
+`source_status_counts` to see how many paths the parser inspected or skipped.
+Check `limitations` for missing coverage or failed queries. A null field
+means the runtime lacked that evidence.
 
 The output should include:
+- `trailmark_version` from the interpreter that built this graph
 - `languages`
 - `summary`
 - `preanalysis`
@@ -163,5 +81,5 @@ On Trailmark 0.5.0+, `attack_surface` entries may carry an `attributes`
 object (e.g. `solidity_visibility`, `solidity_overridden_by`). Pass it
 through unchanged — downstream consumers use it to rank entrypoints.
 
-Some subgraphs may have zero nodes for some codebases (this is
-normal). Return the full JSON payload regardless.
+Return the inline JSON even when a subgraph is empty. Include the path to the
+full report if requested.

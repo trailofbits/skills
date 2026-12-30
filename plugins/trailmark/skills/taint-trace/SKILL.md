@@ -33,8 +33,10 @@ overrides. A passing capability probe establishes the selected analysis mode;
 parser support and exit status alone do not.
 For version-specific mechanisms such as Psalm 7's precise flow contracts, inspect
 the probe's per-feature capability results and use only demonstrated mechanisms.
-The launcher runs the helper through `uv`, using `trailmark>=0.8.0,<0.9` from the
-package index. Native analyzers are separate dependencies.
+The launcher runs the helper through `uv`, using `trailmark>=0.8.0` from the
+package index and checking required graph APIs. See the
+[shared compatibility guide](../../references/compatibility.md). Native analyzers
+are separate dependencies.
 
 ## Required Graph Evidence
 

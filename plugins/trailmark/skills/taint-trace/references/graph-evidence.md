@@ -1,6 +1,6 @@
 # Graph Evidence
 
-The helper declares `trailmark>=0.8.0,<0.9` as a PEP 723 dependency and runs with
+The helper declares `trailmark>=0.8.0` as a PEP 723 dependency and runs with
 `uv`. It checks required entrypoint-evidence, source-policy, attack-surface,
 diagnostics, and traversal APIs directly rather than relying on a version string.
 
@@ -19,6 +19,10 @@ source policy, parse diagnostics, attack surface, entrypoint observations,
 unresolved calls, and relevant neighborhoods. Source policy exposes dependency
 roots and skipped/unparsed files. Compare this with the analyzer's actual coverage;
 identical target directories do not imply identical exclusions.
+
+Keep one runtime throughout a run. If the installed Trailmark version changes
+between stages, rebuild the context in a new output directory and rerun the
+dependent stages. Preserve the old snapshot with its original version.
 
 Build context once per component. Sink arguments and input accessors determine
 which source spans need deeper inspection. Graph ranking controls attention, not

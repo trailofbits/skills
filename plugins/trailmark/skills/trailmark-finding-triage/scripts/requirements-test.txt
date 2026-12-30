@@ -1,0 +1,2 @@
+packaging
+trailmark>=0.5

@@ -2,7 +2,7 @@
 name: audit-augmentation
 description: >
   Augments Trailmark code graphs with external audit findings from SARIF static
-  analysis results, weAudit annotation files, and version-gated Trailmark 0.4.x
+  analysis results, weAudit annotation files, and Trailmark 0.4+
   binary-analysis graph exports. Maps findings to graph nodes by
   file and line overlap, creates severity-based subgraphs, and enables
   cross-referencing findings with pre-analysis data (blast radius, taint, etc.).
@@ -13,6 +13,9 @@ description: >
 ---
 
 # Audit Augmentation
+
+Use the [shared compatibility guide](../../references/compatibility.md) when
+selecting Trailmark, importing binary evidence, or reusing a saved graph.
 
 Projects findings from external tools (SARIF) and human auditors (weAudit)
 onto Trailmark code graphs as annotations and subgraphs. Trailmark 0.4.0+ can

@@ -180,12 +180,9 @@ engine = QueryEngine.from_directory("{targetDir}", language="auto")
 engine = QueryEngine.from_directory("{targetDir}", language="python,rust")
 ```
 
-As of Trailmark 0.5.0, supported parser names include `python`, `javascript`,
-`typescript`, `php`, `ruby`, `c`, `cpp`, `c_sharp`, `java`, `go`, `rust`,
-`solidity`, `cairo`, `circom`, `haskell`, `erlang`, `masm`, `swift`, `objc`,
-`kotlin`, `dart`, `move`, `tact`, `func`, `sway`, `rego`, `proto`, `thrift`,
-`graphql`, and `sql` (0.5.0+). Treat this list as documentation, not a source
-of truth; on 0.3+ builds call `supported_languages()` before relying on it.
+Use `supported_languages()` as the source of truth. Newer releases add frontends
+without changing this workflow. For reproducible comparisons, record the selected
+languages and use the same explicit selection on both sides.
 
 ## 10a. Cross-Boundary Links (v0.5+)
 

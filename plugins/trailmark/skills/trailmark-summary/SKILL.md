@@ -6,9 +6,12 @@ allowed-tools: Bash Read Grep Glob
 
 # Trailmark Summary
 
+Use the [shared compatibility guide](../../references/compatibility.md) for
+runtime selection and source-coverage expectations.
+
 Runs `trailmark analyze --language auto --summary` on a target directory.
-This is a v0.2-safe workflow; do not require Trailmark 0.4.0 just to produce a
-summary.
+Accept newer Trailmark releases and preserve their language and source-file
+coverage fields instead of reducing the result to an older schema.
 
 ## When to Use
 
@@ -26,7 +29,7 @@ summary.
 
 | Rationalization | Why It's Wrong | Required Action |
 |-----------------|----------------|-----------------|
-| "I can read the code manually instead" | Manual reading misses parser-based language detection, dependency data, and entry point enumeration | Install and run trailmark |
+| "I can read the code manually instead" | Manual reading misses parser-based language detection, dependency data, and entry point enumeration | Use the installed Trailmark CLI |
 | "Language detection doesn't matter" | Wrong language selection produces empty or partial analysis | Use Trailmark's parser-based detection or `--language auto` |
 | "Partial output is good enough" | Missing any of the three required outputs (detected languages, entry points, dependencies) means incomplete analysis | Verify all three are present |
 | "Tool isn't installed, I'll skip it" | This skill exists specifically to run trailmark | Report the installation gap instead of skipping |
@@ -37,63 +40,41 @@ The target directory is passed via the `args` parameter.
 
 ## Execution
 
-**Step 1: Check that trailmark is available.**
+Use the installed CLI for both the version check and the summary. If the CLI
+lives in a project environment, prefix both commands with `uv run --no-sync`.
+Leave installation to the user. If no launcher works, report the failure and
+stop. Preserve analysis errors instead of retrying with another runtime.
 
 ```bash
-trailmark analyze --help 2>/dev/null || \
-  uv run trailmark analyze --help 2>/dev/null
+trailmark --version
+trailmark analyze --language auto --summary "{args}"
 ```
 
-If neither command works, report "trailmark is not installed"
-and return. Do NOT run `pip install`, `uv pip install`,
-`git clone`, or any install command. The user must install
-trailmark themselves.
+Return the builder version and the full summary, including the `Languages:`,
+`Entrypoints:` and `Dependencies:` lines. Preserve any source counts and parse
+diagnostics. Report zero source files, missing fields, or a failed parse as
+coverage gaps.
 
-Optionally record the version if the installed build supports it:
-
-```bash
-trailmark --version 2>/dev/null || uv run trailmark --version 2>/dev/null || true
-```
-
-Do not fail if the version command is missing; older v0.2.x builds may still
-support the summary workflow.
-
-**Step 2: Detect languages with Trailmark's parse API.**
+Older releases may omit `Languages:`. In that case, run the following with
+the Python interpreter belonging to the same installation. For a standard
+uv tool installation on macOS or Linux, use
+`TRAILMARK_PYTHON="$(uv tool dir)/trailmark/bin/python"`.
 
 ```bash
-python3 - "{args}" <<'PY'
+"$TRAILMARK_PYTHON" - "{args}" <<'PY'
 import json
 import sys
+from importlib.metadata import version
 
 try:
-    from trailmark.parse import detect_languages  # canonical location since 0.3.x
+    from trailmark.parse import detect_languages
 except ModuleNotFoundError:
-    # v0.2.x predates trailmark.parse; the same function lives in query.api
     from trailmark.query.api import detect_languages
 
-print(json.dumps(detect_languages(sys.argv[1])))
+print(json.dumps({"trailmark_version": version("trailmark"),
+                  "languages": detect_languages(sys.argv[1])}))
 PY
 ```
 
-If the import fails, rerun the same snippet with `uv run --with trailmark python - "{args}"`.
-If the result is `[]`, report "Trailmark found no supported languages under
-target" and return.
-
-**Step 3: Run the summary with auto-detection.**
-
-```bash
-trailmark analyze --language auto --summary {args} 2>&1 || \
-  uv run trailmark analyze --language auto --summary {args} 2>&1
-```
-
-**Step 4: Verify the output.**
-
-The output must include ALL THREE of:
-1. Detected languages from Step 2
-2. `Entrypoints:` line from the summary output
-3. `Dependencies:` line from the summary output
-
-If any are missing, report the gap. Do not fabricate output.
-
-Return the detected language list plus the full Trailmark summary output.
-If a version string was available, include it in the returned metadata.
+Only combine the results if the versions match. Report an empty language list
+or an unavailable interpreter explicitly.

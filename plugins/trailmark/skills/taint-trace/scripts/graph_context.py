@@ -165,7 +165,7 @@ def checked_engine(target: Path, selection: str) -> tuple[QueryEngine, str]:
         raise ValueError(
             "Trailmark lacks required evidence APIs: "
             + ", ".join(missing)
-            + ". Install trailmark>=0.8.0,<0.9; the version string alone is insufficient."
+            + ". Install trailmark>=0.8.0; the version string alone is insufficient."
         )
     diagnostics = io.StringIO()
     with contextlib.redirect_stdout(diagnostics), contextlib.redirect_stderr(diagnostics):
@@ -194,7 +194,7 @@ def source_inventory(policy: JsonObject, target: Path) -> tuple[dict[str, str], 
 def build_context(
     target: Path, languages: str = "auto", focus: list[str] | None = None
 ) -> JsonObject:
-    import trailmark
+    from importlib.metadata import version
 
     target = target.resolve()
     if not target.is_dir():
@@ -214,7 +214,7 @@ def build_context(
         "schema_version": 1,
         "target": str(target),
         "languages": selection,
-        "trailmark_version": getattr(trailmark, "__version__", "unknown"),
+        "trailmark_version": version("trailmark"),
         "capabilities": list(REQUIRED_APIS),
         "summary": summary,
         "source_policy": policy,
