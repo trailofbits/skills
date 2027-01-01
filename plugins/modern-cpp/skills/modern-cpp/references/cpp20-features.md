@@ -166,7 +166,7 @@ struct std::formatter<Point> {
 };
 
 // Now works:
-std::println("Position: {}", my_point);
+std::string pos = std::format("Position: {}", my_point);
 ```
 
 ## Three-Way Comparison (<=>)
